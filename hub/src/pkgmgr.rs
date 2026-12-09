@@ -354,7 +354,7 @@ pub fn parse_package_json(text: &str) -> Result<Manifest> {
         version,
         display_name: s("displayName"),
         description: s("description"),
-        unity: s("unity"),
+        unity: declared_unity(&v),
         deps: v.get("dependencies").and_then(Value::as_object).map(|o| o.iter().map(|(k, v)| (k.clone(), v.as_str().unwrap_or_default().to_string())).collect()).unwrap_or_default(),
     })
 }
@@ -528,13 +528,57 @@ fn is_registry_version(v: &str) -> bool {
     v.chars().next().is_some_and(|c| c.is_ascii_digit()) && !v.contains(['/', ':'])
 }
 
-fn unity_ok(project_unity: Option<&str>, required: &str) -> Option<bool> {
+/// Whether a project's editor meets a package's declared minimum (`unity` + `unityRelease`). `None` when either
+/// side cannot be read. The patch number only counts when both sides give one.
+pub fn unity_ok(project_unity: Option<&str>, required: &str) -> Option<bool> {
     let parse = |s: &str| {
         let mut it = s.split('.');
-        Some((it.next()?.parse::<u32>().ok()?, it.next()?.parse::<u32>().ok()?))
+        let v = (it.next()?.parse::<u32>().ok()?, it.next()?.parse::<u32>().ok()?);
+        let patch = it.next().and_then(|p| p.chars().take_while(char::is_ascii_digit).collect::<String>().parse::<u32>().ok());
+        Some((v, patch))
     };
-    let proj = parse(project_unity?)?;
-    Some(proj >= parse(required)?)
+    let (proj, proj_patch) = parse(project_unity?)?;
+    let (need, need_patch) = parse(required)?;
+    Some(match proj.cmp(&need) {
+        std::cmp::Ordering::Equal => proj_patch.zip(need_patch).is_none_or(|(a, b)| a >= b),
+        o => o.is_gt(),
+    })
+}
+
+/// `unity` plus `unityRelease` of a package.json / registry version object, e.g. `6000.0.16f1`.
+pub fn declared_unity(v: &Value) -> Option<String> {
+    let s = |k: &str| v.get(k).and_then(Value::as_str).filter(|x| !x.is_empty());
+    let u = s("unity")?;
+    Some(s("unityRelease").map_or_else(|| u.to_string(), |r| format!("{u}.{r}")))
+}
+
+/// Packages that need a newer Unity than the project's, among those an edit just added or changed: the names in
+/// `ops` plus every lock entry that differs from `before` (so dependencies count). Read from the files Unity
+/// actually fetched. Used to tell "compile errors because the versions differ" from any other failure.
+pub fn newer_unity_after(project: &Path, before: &Checkpoint, ops: &[Op], project_unity: &str) -> Vec<(String, String)> {
+    let lock_of = |b: &[u8]| serde_json::from_slice::<Value>(b).ok().and_then(|v| v.get("dependencies").and_then(Value::as_object).cloned()).unwrap_or_default();
+    let old = before.lock.as_deref().map(lock_of).unwrap_or_default();
+    let now = std::fs::read(lock_path(project)).map(|b| lock_of(&b)).unwrap_or_default();
+    let mut out = vec![];
+    for (name, entry) in &now {
+        let version = entry.get("version").and_then(Value::as_str).unwrap_or("");
+        let changed = old.get(name).and_then(|o| o.get("version")).and_then(Value::as_str) != Some(version);
+        if !changed && !ops.iter().any(|o| matches!(o, Op::Set { name: n, .. } if n == name)) {
+            continue;
+        }
+        let dir = match version.strip_prefix("file:") {
+            // a local folder is used in place; Unity reads relative paths from Packages/
+            Some(path) if entry.get("source").and_then(Value::as_str) == Some("local") => Some(project.join("Packages").join(path)),
+            _ => std::fs::read_dir(project.join("Library/PackageCache")).ok().and_then(|d| d.flatten().find(|e| e.file_name().to_string_lossy().strip_prefix(name.as_str()).is_some_and(|r| r.starts_with('@'))).map(|e| e.path())),
+        };
+        let Some(meta) = dir.and_then(|d| std::fs::read(d.join("package.json")).ok()).and_then(|b| serde_json::from_slice::<Value>(&b).ok()) else { continue };
+        if let Some(need) = declared_unity(&meta)
+            && unity_ok(Some(project_unity), &need) == Some(false)
+        {
+            out.push((name.clone(), need));
+        }
+    }
+    out
 }
 
 pub fn plan(pk: &ProjectPackages, project_unity: Option<&str>, ops: &[(Op, Target)]) -> ChangePlan {
@@ -712,6 +756,8 @@ pub struct ResolveReport {
     pub exit_code: Option<i32>,
     pub timed_out: bool,
     pub errors: Vec<String>,
+    /// Unity resolved far enough to compile, and the scripts did not.
+    pub compile_errors: bool,
     pub log: PathBuf,
 }
 
@@ -782,7 +828,7 @@ pub async fn resolve_with_unity(editor: &Path, project: &Path, log: &Path, cance
         }
     };
     let text = std::fs::read_to_string(log).unwrap_or_default();
-    Ok(ResolveReport { exit_code, timed_out, errors: package_errors(&text), log: log.to_path_buf() })
+    Ok(ResolveReport { exit_code, timed_out, errors: package_errors(&text), compile_errors: text.contains("Scripts have compiler errors"), log: log.to_path_buf() })
 }
 
 async fn kill_tree(pid: Option<u32>, child: &mut tokio::process::Child) {
@@ -979,6 +1025,36 @@ mod tests {
             std::fs::write(lock_path(d.path()), l).unwrap();
         }
         d
+    }
+
+    #[test]
+    fn unity_minimum_compares_release_numbers_when_both_give_them() {
+        assert_eq!(unity_ok(Some("2022.3.22f1"), "6000.0"), Some(false));
+        assert_eq!(unity_ok(Some("6000.3.28f1"), "2022.3"), Some(true));
+        assert_eq!(unity_ok(Some("6000.0.10f1"), "6000.0.16f1"), Some(false));
+        assert_eq!(unity_ok(Some("6000.0.16f1"), "6000.0.16f1"), Some(true));
+        assert_eq!(unity_ok(Some("6000.0"), "6000.0.16f1"), Some(true));
+        assert_eq!(unity_ok(None, "6000.0"), None);
+        let m = parse_package_json(r#"{"name":"com.a.b","version":"1.0.0","unity":"6000.0","unityRelease":"16f1"}"#).unwrap();
+        assert_eq!(m.unity.as_deref(), Some("6000.0.16f1"));
+    }
+
+    #[test]
+    fn newer_unity_after_looks_only_at_added_or_changed_packages() {
+        let lock = r#"{"dependencies":{"com.old.new":{"version":"1.0.0","source":"registry"}}}"#;
+        let d = proj(r#"{"dependencies":{}}"#, Some(lock));
+        let before = checkpoint(d.path()).unwrap();
+        for n in ["com.old.new@abc", "com.dep.new@abc", "com.dep.fine@abc"] {
+            let dir = d.path().join("Library/PackageCache").join(n);
+            std::fs::create_dir_all(&dir).unwrap();
+            let unity = if n.contains("fine") { "2019.4" } else { "6000.0" };
+            std::fs::write(dir.join("package.json"), format!(r#"{{"unity":"{unity}"}}"#)).unwrap();
+        }
+        // already there before the edit: not the cause of anything new
+        assert!(newer_unity_after(d.path(), &before, &[], "2022.3.22f1").is_empty());
+        std::fs::write(lock_path(d.path()), r#"{"dependencies":{"com.old.new":{"version":"1.0.0","source":"registry"},"com.dep.new":{"version":"2.0.0","source":"registry"},"com.dep.fine":{"version":"1.0.0","source":"registry"}}}"#).unwrap();
+        assert_eq!(newer_unity_after(d.path(), &before, &[], "2022.3.22f1"), [("com.dep.new".to_string(), "6000.0".to_string())]);
+        assert!(newer_unity_after(d.path(), &before, &[], "6000.3.28f1").is_empty());
     }
 
     #[test]

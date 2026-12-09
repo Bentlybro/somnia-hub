@@ -25,6 +25,8 @@ pub struct TaskInfo {
     pub eta_secs: Option<u64>,
     /// Error text key/message for failed tasks (shown localized by the UI when it knows the code).
     pub error: Option<AppErrorInfo>,
+    /// (message code, detail) for a task that succeeded but needs the user's attention.
+    pub warning: Option<(&'static str, String)>,
 }
 
 #[derive(Debug, Clone)]
@@ -62,6 +64,7 @@ impl TaskHub {
             bytes_per_sec: None,
             eta_secs: None,
             error: None,
+            warning: None,
         });
         self.wake();
         t
@@ -98,6 +101,9 @@ pub struct TaskCtx {
 impl TaskCtx {
     pub fn progress(&self, pct: Option<f64>, detail: Option<String>, bps: Option<f64>, eta: Option<u64>) {
         self.app.tasks.update(&self.id, |t| (t.pct, t.detail, t.bytes_per_sec, t.eta_secs) = (pct, detail, bps, eta));
+    }
+    pub fn warn(&self, code: &'static str, detail: String) {
+        self.app.tasks.update(&self.id, |t| t.warning = Some((code, detail)));
     }
     pub fn finish(&self, r: &Result<(), AppError>) {
         self.app.tasks.tokens.lock().unwrap().remove(&self.id);

@@ -501,3 +501,48 @@ fn real_private_github_repo_as_git_package() {
         }
     });
 }
+
+/// A package made for a newer Unity than the project's: it must stay installed, with a warning, even though
+/// the project then fails to compile; compile errors with a matching version still roll back.
+#[test]
+#[ignore]
+fn real_newer_unity_package_installs_with_a_warning() {
+    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+    let work = env("SOMNIA_PKG_DIR");
+    let p = work.join("Old");
+    let _ = std::fs::remove_dir_all(&p);
+    make_project(&p, &std::env::var("SOMNIA_UNITY_VERSION").unwrap());
+    // a package whose script cannot compile and which claims no newer Unity
+    let broken = work.join("broken-pkg");
+    std::fs::create_dir_all(&broken).unwrap();
+    std::fs::write(broken.join("package.json"), r#"{"name":"com.somnia.broken","version":"1.0.0","unity":"2019.4"}"#).unwrap();
+    std::fs::write(broken.join("Broken.cs"), "class Broken { NoSuchType x; }\n").unwrap();
+    std::fs::write(broken.join("Broken.asmdef"), r#"{"name":"Somnia.Broken"}"#).unwrap();
+    let st = app_state(&work, &rt);
+    let r = service::add_project(&st, p.to_string_lossy().into()).unwrap();
+    rt.block_on(async {
+        // declares unity 6000.0.16f1
+        let h = service::pk_load(&st, r.id.clone()).unwrap().manifest_hash;
+        let id = service::pk_apply(&st, r.id.clone(), vec![Op::Set { name: "com.unity.behavior".into(), version: "1.0.7".into() }], h, true).await.unwrap();
+        let (state, err) = wait_task(&st, &id).await;
+        let warning = st.tasks.snapshot().into_iter().find(|t| t.id == id).and_then(|t| t.warning);
+        println!("newer package -> {state:?} {err:?} warning={warning:?}");
+        assert_eq!(state, TaskState::Done);
+        assert_eq!(warning.map(|w| w.0), Some("unity_mismatch_errors"));
+        let row = pkgmgr::load(&p).unwrap().rows.into_iter().find(|r| r.name == "com.unity.behavior").unwrap();
+        assert_eq!(row.resolved.as_deref(), Some("1.0.7"));
+
+        // take it out again so the project compiles, then add the broken matching-version package
+        let h = service::pk_load(&st, r.id.clone()).unwrap().manifest_hash;
+        let id = service::pk_apply(&st, r.id.clone(), vec![Op::Remove { name: "com.unity.behavior".into() }], h, true).await.unwrap();
+        assert_eq!(wait_task(&st, &id).await.0, TaskState::Done);
+        let before = pkgmgr::checkpoint(&p).unwrap();
+        let h = service::pk_load(&st, r.id.clone()).unwrap().manifest_hash;
+        let spec = format!("file:{}", broken.to_string_lossy().replace(std::path::MAIN_SEPARATOR, "/"));
+        let id = service::pk_apply(&st, r.id.clone(), vec![Op::Set { name: "com.somnia.broken".into(), version: spec }], h, true).await.unwrap();
+        let (state, err) = wait_task(&st, &id).await;
+        println!("broken matching package -> {state:?} {err:?}");
+        assert_eq!(state, TaskState::Failed);
+        assert_eq!(pkgmgr::checkpoint(&p).unwrap().manifest, before.manifest);
+    });
+}

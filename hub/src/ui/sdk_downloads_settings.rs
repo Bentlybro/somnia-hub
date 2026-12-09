@@ -98,6 +98,9 @@ impl App {
                     if running {
                         progress(ui, k.pct);
                     }
+                    if let Some((code, detail)) = &k.warning {
+                        ui.label(RichText::new(self.tf(&format!("task.warn.{code}"), &[("list", detail)])).color(pal.warn));
+                    }
                     if let Some(e) = &k.error {
                         let bare = e.message.strip_prefix("conflict: ").unwrap_or(&e.message).to_string();
                         ui.label(RichText::new(self.fail_text(&e.code, &e.message, &bare)).color(pal.err));

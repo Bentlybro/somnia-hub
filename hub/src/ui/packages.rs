@@ -1010,6 +1010,14 @@ impl App {
                         muted(ui, &self.tf("pkg.current", &[("v", c)]));
                     }
                 });
+                // say it here too, not only in the review dialog
+                let have = self.pk_project().and_then(|p| p.required_unity.clone());
+                if let Some(need) = meta.and_then(|m| m.unity.as_deref())
+                    && pkgmgr::unity_ok(have.as_deref(), need) == Some(false)
+                {
+                    let msg = self.tf("pkg.n.unity_too_old", &[("need", need), ("have", have.as_deref().unwrap_or("?"))]);
+                    ui.label(RichText::new(msg).color(super::theme::palette(ui.ctx()).warn));
+                }
             });
         }
     }

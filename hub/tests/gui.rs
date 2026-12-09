@@ -247,6 +247,45 @@ fn packages_add_local_package_reviews_then_writes_manifest_only_and_stays_pendin
 }
 
 #[test]
+fn package_for_a_newer_unity_is_warned_about_and_can_still_be_added() {
+    let f = fixture(true);
+    let pkg = f._dir.path().join("newpkg");
+    std::fs::create_dir_all(&pkg).unwrap();
+    std::fs::write(pkg.join("package.json"), r#"{"name":"com.example.newer","version":"1.0.0","unity":"6000.9"}"#).unwrap();
+    let mut h = harness(&f);
+    wait_for(&mut h, "ZetaProj");
+    h.query_all(egui_kittest::kittest::by().label("Manage project")).next().unwrap().click();
+    wait_for(&mut h, "Installed");
+    h.get_by_label("Add").click();
+    wait_for(&mut h, "From Git, a folder or a .tgz");
+    h.get_by_label("From Git, a folder or a .tgz").click();
+    let field = "Git URL, owner/repo, folder or .tgz path";
+    wait_for(&mut h, field);
+    h.get_by_label(field).click();
+    settle(&mut h);
+    h.get_by_label(field).type_text(&pkg.to_string_lossy());
+    settle(&mut h);
+    h.get_by_label("Check").click();
+    wait_for(&mut h, "package.json found: com.example.newer 1.0.0");
+    h.get_by_label("Add…").click();
+    wait_for(&mut h, "Review changes");
+    wait_for(&mut h, "Made for Unity 6000.9 or newer; this project uses 6000.3.28f1. It can still be installed, but may cause compile errors.");
+    if has(&h, "Let Unity resolve right after (recommended)") {
+        h.get_by_label("Let Unity resolve right after (recommended)").click();
+        settle(&mut h);
+    }
+    let manifest = f._dir.path().join("ZetaProj/Packages/manifest.json");
+    // the warning has to be accepted first
+    h.get_by_label("Apply").click();
+    settle(&mut h);
+    assert!(!std::fs::read_to_string(&manifest).unwrap().contains("com.example.newer"));
+    h.get_by_label("I understand the warnings above").click();
+    settle(&mut h);
+    h.get_by_label("Apply").click();
+    wait_until(&mut h, "manifest updated", move || std::fs::read_to_string(&manifest).unwrap_or_default().contains("com.example.newer"));
+}
+
+#[test]
 fn editor_install_dialog_opens_and_cancels_without_installing() {
     let f = fixture(false);
     let mut h = harness(&f);

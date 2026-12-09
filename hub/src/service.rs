@@ -776,7 +776,7 @@ pub async fn pk_search(s: &Arc<AppState>, id: String, registry: String, text: St
 pub async fn pk_plan(s: &Arc<AppState>, id: String, ops: Vec<(crate::pkgmgr::Op, Option<crate::pkgmgr::Target>)>) -> Result<(crate::pkgmgr::ProjectPackages, crate::pkgmgr::ChangePlan)> {
     use crate::pkgmgr::{Op, Target};
     let pk = pk_load(s, id.clone())?;
-    let unity = pk_project_unity(s, &id).map(|v| v.split('.').take(2).collect::<Vec<_>>().join("."));
+    let unity = pk_project_unity(s, &id);
     let client = download::build_client()?;
     // registries added by this same batch already count for routing the packages in it
     let mut scoped = pk.scoped.clone();
@@ -862,11 +862,31 @@ async fn run_resolve(s: &Arc<AppState>, ctx: &TaskCtx, id: &str, p: &Path, edito
     if rep.timed_out {
         return Err(AppError::Other("resolve_timeout".into()));
     }
+    if rep.exit_code != Some(0) && rep.compile_errors && rep.errors.is_empty() {
+        return Err(AppError::Other(format!("compile_errors: the project's scripts do not compile (log: {})", rep.log.display())));
+    }
     if rep.exit_code != Some(0) {
         let first = if rep.errors.is_empty() { format!("exit code {:?}", rep.exit_code) } else { rep.errors.iter().take(4).cloned().collect::<Vec<_>>().join(" ") };
         return Err(AppError::Other(format!("resolve_failed: {first} (log: {})", rep.log.display())));
     }
     Ok(())
+}
+
+/// `run_resolve` for an edit this app made. Unity writes the lock file before compiling, so a package that needs a
+/// newer Unity is installed and then fails to compile; that case is kept, with a warning on the task, instead of
+/// being rolled back. Anything else (unresolved packages, compile errors with matching versions) still fails.
+async fn resolve_edit(s: &Arc<AppState>, ctx: &TaskCtx, id: &str, p: &Path, editor: &unity::UnityEditor, before: &crate::pkgmgr::Checkpoint, ops: &[crate::pkgmgr::Op]) -> Result<()> {
+    let r = run_resolve(s, ctx, id, p, editor).await;
+    let compile_only = matches!(&r, Err(AppError::Other(m)) if m.starts_with("compile_errors"));
+    if r.is_ok() || compile_only {
+        let newer = crate::pkgmgr::newer_unity_after(p, before, ops, &editor.version);
+        if !newer.is_empty() && crate::pkgmgr::unresolved_after(p, ops)?.is_empty() {
+            let list = newer.iter().map(|(n, v)| format!("{n} (Unity {v})")).collect::<Vec<_>>().join(", ");
+            ctx.warn(if compile_only { "unity_mismatch_errors" } else { "unity_mismatch" }, list);
+            return Ok(());
+        }
+    }
+    r
 }
 
 /// Apply package edits to one project: snapshot -> atomic manifest write -> (optionally) Unity batch-mode
@@ -893,7 +913,7 @@ pub async fn pk_apply(s: &Arc<AppState>, id: String, ops: Vec<crate::pkgmgr::Op>
         };
         let r = async {
             ensure_closed(&p).await?;
-            run_resolve(&s, &ctx, &id, &p, &editor).await?;
+            resolve_edit(&s, &ctx, &id, &p, &editor, &cp, &ops).await?;
             let left = crate::pkgmgr::unresolved_after(&p, &ops)?;
             if !left.is_empty() {
                 return Err(AppError::Other(format!("resolve_failed: not resolved by Unity: {}", left.join(", "))));
@@ -981,11 +1001,12 @@ pub async fn pk_reinstall(s: &Arc<AppState>, id: String, name: String) -> Result
         let r = async {
             let h = pkgmgr::load(&p)?.manifest_hash;
             pkgmgr::apply(&p, &[Op::Remove { name: name.clone() }], &h)?;
+            // the removal alone must compile; a mismatch can only come from putting the package back
             run_resolve(&s2, &ctx, &id, &p, &editor).await?;
             let h = pkgmgr::load(&p)?.manifest_hash;
             let ops = [Op::Set { name: name.clone(), version: version.clone() }];
             pkgmgr::apply(&p, &ops, &h)?;
-            run_resolve(&s2, &ctx, &id, &p, &editor).await?;
+            resolve_edit(&s2, &ctx, &id, &p, &editor, &original, &ops).await?;
             let left = pkgmgr::unresolved_after(&p, &ops)?;
             if !left.is_empty() {
                 return Err(AppError::Other(format!("resolve_failed: not resolved by Unity: {}", left.join(", "))));

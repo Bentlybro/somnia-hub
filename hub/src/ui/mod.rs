@@ -47,6 +47,7 @@ pub enum ToastKind {
     Ok,
     Info,
     Err,
+    Warn,
 }
 
 pub struct Toast {
@@ -259,7 +260,10 @@ impl App {
                 match t.state {
                     TaskState::Done => {
                         changed = true;
-                        msgs.push((ToastKind::Ok, format!("{}: {}", self.task_title(t), self.t("task.state.done"))));
+                        match &t.warning {
+                            Some((code, detail)) => msgs.push((ToastKind::Warn, format!("{}: {}", self.task_title(t), self.tf(&format!("task.warn.{code}"), &[("list", detail)])))),
+                            None => msgs.push((ToastKind::Ok, format!("{}: {}", self.task_title(t), self.t("task.state.done")))),
+                        }
                     }
                     TaskState::Failed => {
                         if let Some(e) = &t.error {
@@ -371,6 +375,7 @@ impl App {
                 ToastKind::Ok => (pal.ok, pal.ok_soft),
                 ToastKind::Info => (pal.text, pal.panel2),
                 ToastKind::Err => (pal.err, pal.err_soft),
+                ToastKind::Warn => (pal.warn, pal.panel2),
             };
             let area = egui::Area::new(egui::Id::new(("toast", i))).anchor(egui::Align2::RIGHT_TOP, egui::vec2(-16.0, y)).order(egui::Order::Tooltip);
             let r = area.show(ctx, |ui| {
