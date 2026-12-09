@@ -58,3 +58,10 @@ No automated UI regression for visual issues (only layout-containment tests); th
 - Real window at about 860 pt wide (ja, Manage project): the toolbar is the same two tidy rows as at full width (search + filter control; checkboxes + Check for updates + Update selected/all). No overflow, no extra wrapping, the table fits. The "3-4 rows" in the first review was an estimate from the earlier wrapping fixes, not what the current build does, so nothing was moved into a popover (that would hide filter state for no gain).
 - Not re-shot at 860 pt in English (longer labels); the layout-containment tests (`key_controls_stay_inside_the_minimum_window_at_every_dpi_scale`, `every_page_fits_the_minimum_window_width`) cover English at the minimum window.
 - All ten findings are now fixed, measured as non-issues or recorded: see the follow-ups above. Window was resized for the check; the installed app is unchanged.
+
+## Follow-up 8: leftover checks (2026-12-09, PASS-real unless noted)
+- **Light theme icons**: shots of Projects and Backups (en, light): star, play, list, check, restore, trash, and the nav icons are clear and evenly sized.
+- **Version submenu** (real window, about 860 pt, ja): the row menu opens with "Version…" and "Remove"; the submenu lists the registry versions in a scrolling list with the current one highlighted. No version was selected (that would edit the test project).
+- **Unity CLI picker**: the native picker opens with the unity (*.exe) filter; choosing the real `unity.exe` shows the path with "Use automatic", and the Unity Editors page shows the new CLI path and still lists all four editors; "Use automatic" wrote `unity_cli_path: null` back to settings.json.
+- **English at about 860 pt** (real window, Manage project): fits, no overflow, two toolbar rows. Language was set back to Auto afterwards (checked in settings.json).
+- Not done: the extra-editor-folder picker (same dialog type, not exercised), a real extra editor folder, light theme on the real window.
