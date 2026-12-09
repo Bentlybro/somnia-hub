@@ -1,0 +1,35 @@
+/* Design tokens. One neutral scale, one accent (teal), semantic status colours. No violet. */
+:root {
+  --font: "Segoe UI Variable Text", "Segoe UI", "Yu Gothic UI", "Meiryo UI", system-ui, sans-serif;
+  --mono: "Cascadia Mono", Consolas, monospace;
+  --r: 6px; /* the one radius */
+  --r-sm: 4px;
+  --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px; --s6: 32px;
+  --fs-sm: 12px; --fs: 13px; --fs-lg: 15px; --fs-xl: 20px;
+  --nav-w: 208px;
+  --ease: cubic-bezier(.2, .7, .2, 1);
+  color-scheme: light dark;
+}
+:root, :root[data-theme="light"] {
+  --bg: #f4f5f6; --panel: #ffffff; --panel-2: #eceef0; --line: #d9dcdf;
+  --text: #1b1f23; --muted: #5a626b; --faint: #7a828a;
+  --accent: #0b7f78; --accent-hover: #09665f; --accent-text: #ffffff; --accent-soft: #d8efed;
+  --ok: #1f7a3d; --warn: #9a5b00; --err: #b3261e; --ok-soft: #dcf0e2; --warn-soft: #f8e8cc; --err-soft: #f7dcda;
+  --focus: #0b7f78; --shadow: 0 1px 2px rgb(0 0 0 / .06), 0 8px 24px rgb(0 0 0 / .12);
+}
+:root[data-theme="dark"] {
+  --bg: #15181b; --panel: #1d2125; --panel-2: #262b30; --line: #343a40;
+  --text: #e8eaec; --muted: #a2aab2; --faint: #7f8790;
+  --accent: #3fb8af; --accent-hover: #5fcbc3; --accent-text: #08201e; --accent-soft: #17332f;
+  --ok: #5ec07f; --warn: #e0a84a; --err: #f0827a; --ok-soft: #173424; --warn-soft: #3a2d12; --err-soft: #3d1d1b;
+  --focus: #5fcbc3; --shadow: 0 1px 2px rgb(0 0 0 / .4), 0 8px 24px rgb(0 0 0 / .5);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    --bg: #15181b; --panel: #1d2125; --panel-2: #262b30; --line: #343a40;
+    --text: #e8eaec; --muted: #a2aab2; --faint: #7f8790;
+    --accent: #3fb8af; --accent-hover: #5fcbc3; --accent-text: #08201e; --accent-soft: #17332f;
+    --ok: #5ec07f; --warn: #e0a84a; --err: #f0827a; --ok-soft: #173424; --warn-soft: #3a2d12; --err-soft: #3d1d1b;
+    --focus: #5fcbc3; --shadow: 0 1px 2px rgb(0 0 0 / .4), 0 8px 24px rgb(0 0 0 / .5);
+  }
+}

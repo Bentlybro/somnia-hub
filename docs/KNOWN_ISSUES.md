@@ -1,0 +1,14 @@
+# KNOWN_ISSUES (final, 2026-12-09, updated after the UI review)
+- **B6** one stray Unity launch after a single click on the manage icon was seen once; 3+ later attempts did not reproduce it. Cause unknown.
+- **Cross-process manifest race**: `WRITE_LOCK` serialises this process only. Unity writing `manifest.json` between our read and rename is mitigated by the hash check and the Unity-open refusal, not eliminated.
+- **Untested** (needs the owner or elevation): real-token registry authentication (GitHub Packages needs `@owner/name` names and so is probably not usable for UPM), disk full (B12 fixed by review only), 200 % Windows scale, multi-hour run, run with a project open in Unity, non-GitHub Git hosts, mid-download disconnect on a real package.
+- **Minimum window (860x560)**: the package table shows only about one row; the header "Details" section is collapsed there (expand manually; remembered).
+- **Memory**: idle working set about 350 MB (not investigated); about 6 KB growth per navigation to pages that start background loads (cause not identified, small for human use).
+- **Unity registry** cannot list its catalog (no search API): exact package names only.
+- Unity itself accepts dependency cycles and a `unity` field newer than the Editor; the tool shows what the lock says.
+- **No automated tests** for B13/B14/B15 (egui scroll and dialog flow); checked on the real window.
+- **Tooling caveats** (not app bugs): the computer-use screenshot washes out the light theme; the first click after a focus change is often dropped unless the pointer is moved over the target first; `gen_i18n.py` is obsolete and disabled (never run it).
+- The test repo `https://github.com/Yumiiiiiiiii/somnia-hub-upm-test` (private) still exists; delete it when no longer needed.
+- **UI review leftovers**: the version submenu in the package row menu, the native file/folder pickers in Settings, and the light theme for the new icons were not exercised; no automated visual-regression tests exist (only layout-containment tests). The project-list favourite mark next to a name is still the ★ glyph.
+- **Accessibility names**: the manage icon in the project list and the nav item are both named "Manage project".
+- GUI tests can time out under heavy CPU load (seen once during a parallel build); they pass on rerun.
