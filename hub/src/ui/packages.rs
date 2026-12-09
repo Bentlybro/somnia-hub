@@ -1027,13 +1027,12 @@ impl App {
     fn pk_add_from_registry(&mut self, pk: &ProjectPackages, name: &str, version: &str) {
         let mut ops: Vec<(Op, Option<Target>)> = vec![];
         let reg = self.pk.reg.clone();
-        let norm = |u: &str| u.trim_end_matches('/').to_ascii_lowercase();
-        if reg != UNITY && !pk.scoped.iter().any(|s| norm(&s.url) == norm(&reg)) {
+        if reg != UNITY {
+            let norm = |u: &str| u.trim_end_matches('/').to_ascii_lowercase();
             let app = service::registries_list(&self.st).into_iter().find(|r| norm(&r.url) == norm(&reg));
-            let covering: Vec<String> = app.as_ref().map(|a| a.scopes.iter().filter(|s| name == s.as_str() || name.starts_with(&format!("{s}."))).cloned().collect()).unwrap_or_default();
-            let scopes = if covering.is_empty() { vec![name.to_string()] } else { covering };
-            let rname = app.map(|a| a.name).unwrap_or_else(|| reg.trim_start_matches("https://").to_string());
-            ops.push((Op::Registry(Scoped { name: rname, url: reg.clone(), scopes }), None));
+            if let Some(s) = pkgmgr::registry_op(&reg, name, &pk.scoped, app.as_ref().map(|a| (a.name.as_str(), a.scopes.as_slice()))) {
+                ops.push((Op::Registry(s), None));
+            }
         }
         ops.push((Op::Set { name: name.to_string(), version: version.to_string() }, None));
         self.pk_review(ops);

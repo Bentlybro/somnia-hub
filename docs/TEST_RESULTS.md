@@ -148,3 +148,4 @@ Legend: REAL = real Unity 6000.3.28f1 / real registries / real GitHub; MOCK = lo
 - Unit: version comparison with `unityRelease`; only added/changed packages count. GUI: warning shown in the review dialog, Apply needs the acknowledgement.
 - NOT verified: the warning on the real window (review dialog, package detail card, warning toast); only the GUI test covers the review dialog. Opening the resulting 2022.3 project in the Editor GUI.
 - Regression, REAL Unity 6000.3.28f1: the other 9 `real_pkg` tests pass (the SDK one on a fresh extract of the SDK ZIP; the older extract already had the newest Rider). The auth test was skipped.
+- 2026-12-10 FIXED (user report): adding a package when the project already lists the registry URL under other scopes said the version does not exist; the scope was never added. REAL `real_liltoon_from_openupm` now starts from that manifest (OpenUPM, `com.openupm`) and installs lilToon 2.4.1 through Unity.

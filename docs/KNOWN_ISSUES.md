@@ -14,3 +14,4 @@
 - GUI tests can time out under heavy CPU load (seen once during a parallel build); they pass on rerun.
 - A package made for a newer Unity than the project's is installed on request, but it can leave the project with compile errors (Safe Mode on next open). Undo from History.
 - With matching versions, compile errors still roll a package change back, including errors the project already had before the change.
+- Adding from a scoped registry adds a scope for the chosen package only. Its dependencies that live in the same registry need their own scope (Registries tab), or Unity cannot resolve them and the change is rolled back.

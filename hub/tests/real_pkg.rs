@@ -381,8 +381,13 @@ fn real_liltoon_from_openupm() {
         let info = d.info.unwrap();
         println!("lilToon latest={:?} versions={} unity={:?} author={:?} repo={:?}", info.latest, info.versions.len(), d.versions.first().and_then(|v| v.unity.clone()), d.author, d.repository);
         let ver = info.latest.clone().unwrap();
+        // the project already lists OpenUPM, for a different scope (the case that used to report "no such version")
+        let h = service::pk_load(&st, r.id.clone()).unwrap().manifest_hash;
+        pkgmgr::apply(&p, &[Op::Registry(upm::Scoped { name: "OpenUPM".into(), url: reg.into(), scopes: vec!["com.openupm".into()] })], &h).unwrap();
+        let scoped = service::pk_load(&st, r.id.clone()).unwrap().scoped;
+        let add = pkgmgr::registry_op(reg, "jp.lilxyzw.liltoon", &scoped, None).expect("the scope is missing");
         let (_, plan) = service::pk_plan(&st, r.id.clone(), vec![
-            (Op::Registry(upm::Scoped { name: "OpenUPM".into(), url: reg.into(), scopes: vec!["jp.lilxyzw".into()] }), None),
+            (Op::Registry(add), None),
             (Op::Set { name: "jp.lilxyzw.liltoon".into(), version: ver.clone() }, None),
         ]).await.unwrap();
         for ch in &plan.changes { println!("plan: {:?} {} {:?}->{:?} notes={:?}", ch.kind, ch.name, ch.from, ch.to, ch.notes.iter().map(|n| n.code).collect::<Vec<_>>()); }

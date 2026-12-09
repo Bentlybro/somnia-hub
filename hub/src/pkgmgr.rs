@@ -242,6 +242,21 @@ pub fn registry_for<'a>(name: &str, scoped: &'a [Scoped]) -> Option<&'a Scoped> 
     scoped.iter().filter(|r| r.scopes.iter().any(|s| name == s || name.starts_with(&format!("{s}.")))).max_by_key(|r| r.scopes.iter().filter(|s| name == s.as_str() || name.starts_with(&format!("{s}."))).map(|s| s.len()).max().unwrap_or(0))
 }
 
+/// The manifest edit needed so that Unity looks for `name` in the registry at `url`, or `None` when the project
+/// already routes it there. The URL being listed is not enough: its scopes must cover the name. `app` is the same
+/// registry as saved in this app (its name and scopes), when there is one.
+pub fn registry_op(url: &str, name: &str, scoped: &[Scoped], app: Option<(&str, &[String])>) -> Option<Scoped> {
+    let norm = |u: &str| u.trim_end_matches('/').to_ascii_lowercase();
+    if registry_for(name, scoped).is_some_and(|r| norm(&r.url) == norm(url)) {
+        return None;
+    }
+    let covering: Vec<String> = app.map(|(_, s)| s.iter().filter(|s| name == s.as_str() || name.starts_with(&format!("{s}."))).cloned().collect()).unwrap_or_default();
+    let scopes = if covering.is_empty() { vec![name.to_string()] } else { covering };
+    let in_project = scoped.iter().find(|r| norm(&r.url) == norm(url)).map(|r| r.name.clone());
+    let label = in_project.or_else(|| app.map(|(n, _)| n.to_string())).unwrap_or_else(|| url.trim_start_matches("https://").to_string());
+    Some(Scoped { name: label, url: url.to_string(), scopes })
+}
+
 pub fn registry_url_for(name: &str, scoped: &[Scoped]) -> String {
     registry_for(name, scoped).map(|r| r.url.clone()).unwrap_or_else(|| upm::UNITY_REGISTRY.to_string())
 }
@@ -1025,6 +1040,17 @@ mod tests {
             std::fs::write(lock_path(d.path()), l).unwrap();
         }
         d
+    }
+
+    #[test]
+    fn a_listed_registry_without_a_matching_scope_still_needs_the_scope() {
+        let url = "https://package.openupm.com";
+        let listed = [Scoped { name: "OpenUPM".into(), url: format!("{url}/"), scopes: vec!["com.openupm".into()] }];
+        let op = registry_op(url, "jp.lilxyzw.liltoon", &listed, None).unwrap();
+        assert_eq!((op.name.as_str(), op.scopes.clone()), ("OpenUPM", vec!["jp.lilxyzw.liltoon".to_string()]));
+        assert_eq!(registry_op(url, "com.openupm.cli", &listed, None), None);
+        let app = vec!["jp.lilxyzw".to_string()];
+        assert_eq!(registry_op(url, "jp.lilxyzw.liltoon", &[], Some(("OpenUPM", &app))).unwrap().scopes, app);
     }
 
     #[test]
