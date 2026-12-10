@@ -16,5 +16,5 @@ Invoked /taste-skill:design-taste-frontend (v2.5.1). It targets company marketin
 User request: rewrite natively in Rust. Toolkit chosen by the user: egui (eframe 0.38). The framework-independent
 backend (backup, upm, sdk, fileops, ...) is reused unchanged in the `hub/` crate; only the UI layer was rewritten
 (hub/src/ui, service.rs replaces Tauri commands). Fonts are loaded at runtime from the Windows font folder (no font
-is redistributed). `app/` (Tauri) is kept as the legacy reference until parity is signed off; its results in
+is redistributed). `app/` (Tauri; since 2026-12-10 kept locally only, not in the repository) is kept as the legacy reference until parity is signed off; its results in
 TEST_RESULTS.md are labelled "Tauri build". Consequence: no WebView/CSP surface; release exe ~16 MiB (LTO, strip).

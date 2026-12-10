@@ -113,10 +113,6 @@ impl Db {
         self.conn.execute("UPDATE projects SET path=?2 WHERE id=?1", params![id, path])?;
         Ok(())
     }
-    pub fn set_unity_override(&self, id: &str, v: Option<&str>) -> Result<()> {
-        self.conn.execute("UPDATE projects SET unity_override=?2 WHERE id=?1", params![id, v])?;
-        Ok(())
-    }
     pub fn touch_opened(&self, id: &str, now: i64) -> Result<()> {
         self.conn.execute("UPDATE projects SET last_opened_at=?2 WHERE id=?1", params![id, now])?;
         Ok(())

@@ -295,10 +295,6 @@ async fn run_create(ctx: &TaskCtx, cache_dir: &Path, dest: &Path, name: &str, ki
     Ok(())
 }
 
-pub fn cancel_task(s: &Arc<AppState>, id: &str) -> bool {
-    s.tasks.cancel(id)
-}
-
 // ---------- Backups ----------
 
 fn backup_dir(s: &AppState) -> PathBuf {
@@ -433,32 +429,6 @@ async fn ensure_closed(p: &std::path::Path) -> Result<()> {
     Ok(())
 }
 
-pub fn upm_manifest(s: &Arc<AppState>, id: String) -> Result<upm::ManifestView> {
-    let (_, p) = project_path(s, &id)?;
-    Ok(upm::view(&upm::read_manifest(&p)?))
-}
-
-pub async fn upm_set_dependency(s: &Arc<AppState>, id: String, name: String, version: String) -> Result<()> {
-    let (_, p) = project_path(s, &id)?;
-    ensure_closed(&p).await?;
-    snapshot_manifest(s, &id, &p)?;
-    upm::set_dependency(&p, &name, &version)
-}
-
-pub async fn upm_remove_dependency(s: &Arc<AppState>, id: String, name: String) -> Result<()> {
-    let (_, p) = project_path(s, &id)?;
-    ensure_closed(&p).await?;
-    snapshot_manifest(s, &id, &p)?;
-    upm::remove_dependency(&p, &name)
-}
-
-pub async fn upm_save_registry(s: &Arc<AppState>, id: String, registry: upm::Scoped) -> Result<()> {
-    let (_, p) = project_path(s, &id)?;
-    ensure_closed(&p).await?;
-    snapshot_manifest(s, &id, &p)?;
-    upm::save_scoped_registry(&p, &registry)
-}
-
 pub async fn upm_remove_registry(s: &Arc<AppState>, id: String, name: String) -> Result<()> {
     let (_, p) = project_path(s, &id)?;
     ensure_closed(&p).await?;
@@ -468,16 +438,6 @@ pub async fn upm_remove_registry(s: &Arc<AppState>, id: String, name: String) ->
 
 fn registry_auth(registry: &str) -> Option<String> {
     crate::upmauth::default_path().and_then(|p| crate::upmauth::header_for(&p, registry))
-}
-
-pub async fn upm_lookup(registry: String, name: String) -> Result<upm::PackageInfo> {
-    let auth = registry_auth(&registry);
-    upm::lookup(&download::build_client()?, &registry, &name, auth.as_deref()).await
-}
-
-pub async fn upm_search(registry: String, text: String) -> Result<upm::SearchResult> {
-    let auth = registry_auth(&registry);
-    upm::search(&download::build_client()?, &registry, text.trim(), auth.as_deref()).await
 }
 
 fn auth_path() -> Result<std::path::PathBuf> {
@@ -702,9 +662,14 @@ pub fn pk_load(s: &Arc<AppState>, id: String) -> Result<crate::pkgmgr::ProjectPa
     crate::pkgmgr::load(&p)
 }
 
+/// The Unity version a project is to be opened with.
+fn wanted_unity(row: &ProjectRow, path: &Path) -> Option<String> {
+    row.unity_override.clone().or_else(|| projects::inspect(path).unity_version)
+}
+
 pub fn pk_project_unity(s: &Arc<AppState>, id: &str) -> Option<String> {
     let (row, p) = project_path(s, id).ok()?;
-    row.unity_override.or(projects::inspect(&p).unity_version)
+    wanted_unity(&row, &p)
 }
 
 /// Latest-version info for one registry package.
@@ -959,7 +924,7 @@ async fn resolve_edit(s: &Arc<AppState>, ctx: &TaskCtx, id: &str, p: &Path, edit
 pub async fn pk_apply(s: &Arc<AppState>, id: String, ops: Vec<crate::pkgmgr::Op>, expect_hash: String, resolve: bool) -> Result<String> {
     let (row, p) = project_path(s, &id)?;
     ensure_closed(&p).await?;
-    let want = row.unity_override.clone().or(projects::inspect(&p).unity_version);
+    let want = wanted_unity(&row, &p);
     let (s2, title) = (s.clone(), row.name.clone());
     Ok(start_task(s, "pkg_apply", title, move |ctx| async move {
         let s = s2;
@@ -1000,7 +965,7 @@ pub async fn pk_apply(s: &Arc<AppState>, id: String, ops: Vec<crate::pkgmgr::Op>
 pub async fn pk_resolve(s: &Arc<AppState>, id: String) -> Result<String> {
     let (row, p) = project_path(s, &id)?;
     ensure_closed(&p).await?;
-    let want = row.unity_override.clone().or(projects::inspect(&p).unity_version).ok_or_else(|| AppError::Other("no_unity_version".into()))?;
+    let want = wanted_unity(&row, &p).ok_or_else(|| AppError::Other("no_unity_version".into()))?;
     let editor = find_editor(s, &want).await.ok_or_else(|| AppError::NotFound(format!("editor {want}")))?;
     let (s2, title) = (s.clone(), row.name.clone());
     Ok(start_task(s, "pkg_resolve", title, move |ctx| async move {
@@ -1053,7 +1018,7 @@ pub async fn pk_reinstall(s: &Arc<AppState>, id: String, name: String) -> Result
     use crate::pkgmgr::{self, Op};
     let (row, p) = project_path(s, &id)?;
     ensure_closed(&p).await?;
-    let want = row.unity_override.clone().or(projects::inspect(&p).unity_version).ok_or_else(|| AppError::Other("no_unity_version".into()))?;
+    let want = wanted_unity(&row, &p).ok_or_else(|| AppError::Other("no_unity_version".into()))?;
     let editor = find_editor(s, &want).await.ok_or_else(|| AppError::NotFound(format!("editor {want}")))?;
     let version = pkgmgr::load(&p)?.rows.into_iter().find(|r| r.name == name).and_then(|r| r.requested).ok_or_else(|| AppError::NotFound(name.clone()))?;
     let (s2, title) = (s.clone(), row.name.clone());

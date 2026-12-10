@@ -1,5 +1,5 @@
 # Architecture (working name: Somnia Hub — independent, not affiliated with Somnium Space)
-Stack (current, native): Rust · eframe/egui 0.38 GUI · rfd dialogs · tokio (background tasks) · reqwest rustls · rusqlite · zip · tracing. ja/en tables generated into `hub/src/i18n_data.rs`. (Legacy Tauri 2 + React prototype in `app/`, kept for reference.)
+Stack (current, native): Rust · eframe/egui 0.38 GUI · rfd dialogs · tokio (background tasks) · reqwest rustls · rusqlite · zip · tracing. ja/en tables in `hub/src/i18n_data.rs`. (Legacy Tauri 2 + React prototype in `app/`, kept for reference.)
 Layout: crate `hub/` = library `somnia_hub` (backend modules + `service.rs` + `ui/`) and binary `somnia-hub`. Backend modules (single crate; extract to workspace crates only when needed):
 - `settings` (JSON, atomic write) · `db` (SQLite: projects, tags, backups, registries, downloads) · `logging` (tracing → file+ring buffer)
 - `tasks` (Task Manager: id, kind, progress, cancel token, events `task:update`) — async-command pattern (ALCOM idea, own code)
@@ -15,4 +15,4 @@ Layout: crate `hub/` = library `somnia_hub` (backend modules + `service.rs` + `u
 - `i18n` frontend JSON ja/en. Compatibility DB `compat.json` (types/Somnium-compat labels: official / community-verified / unverified), shipped data file.
 UI/service boundary: `service.rs` exposes plain functions over `Arc<AppState>`; async work runs on the tokio handle and returns results to the UI thread via an mpsc job queue polled each frame (`ui/mod.rs`); errors are `AppError{code,message_key,details}` localized in the UI.
 Safety: per-project mutex; refuse writes when Unity lock present (`Temp/UnityLockfile` + process cwd match); backup-before-destructive; all FS access in Rust, no embedded web content.
-UI: left nav (Projects, Packages, Repositories, Unity Editors, SDK Manager, Downloads, Backups, Settings); shared design system in `app/src/ui/`; theme tokens (dark/light/system). taste-skill invoked before UI work.
+UI: left nav (Projects, Packages, Repositories, Unity Editors, SDK Manager, Downloads, Backups, Settings); shared design system in `hub/src/ui/theme.rs` and `widgets.rs`; theme tokens (dark/light/system). taste-skill invoked before UI work.

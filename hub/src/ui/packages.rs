@@ -1033,8 +1033,7 @@ impl App {
         let mut ops: Vec<(Op, Option<Target>)> = vec![];
         let reg = self.pk.reg.clone();
         if reg != UNITY {
-            let norm = |u: &str| u.trim_end_matches('/').to_ascii_lowercase();
-            let app = service::registries_list(&self.st).into_iter().find(|r| norm(&r.url) == norm(&reg));
+            let app = service::registries_list(&self.st).into_iter().find(|r| crate::upm::same_registry(&r.url, &reg));
             if let Some(s) = pkgmgr::registry_op(&reg, name, &pk.scoped, app.as_ref().map(|a| (a.name.as_str(), a.scopes.as_slice()))) {
                 ops.push((Op::Registry(s), None));
             }

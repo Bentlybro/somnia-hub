@@ -4,7 +4,7 @@ Unity project manager for Somnium Space creators, in the spirit of ALCOM. Window
 dark / light / system theme. **Independent project, not an official Somnium Space product.**
 
 Native Rust app: eframe/egui GUI over a framework-independent Rust backend (crate `hub/`). The earlier Tauri + React
-prototype is kept in `app/` for reference only.
+prototype is not part of this repository.
 
 ## What it does
 - **Projects**: register, scan folders, create from the official SDK, favorites/tags/kind, launch in the matching

@@ -1,5 +1,5 @@
 //! Inspecting Unity projects on disk (read-only) and scanning folders for projects.
-use crate::error::{AppError, Result};
+use crate::error::Result;
 use crate::unity;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -109,21 +109,6 @@ pub fn scan_for_projects(root: &Path, max_depth: usize) -> Vec<PathBuf> {
     out
 }
 
-/// Total size of regular files below `path` (symlinks not followed). Cooperative: checks `cancel` per entry.
-pub fn dir_size(path: &Path, cancel: &tokio_util::sync::CancellationToken) -> Result<u64> {
-    let mut total = 0u64;
-    for e in walkdir::WalkDir::new(path).follow_links(false) {
-        if cancel.is_cancelled() {
-            return Err(AppError::Cancelled);
-        }
-        if let Ok(e) = e
-            && e.file_type().is_file() {
-                total += e.metadata().map(|m| m.len()).unwrap_or(0);
-            }
-    }
-    Ok(total)
-}
-
 /// Does `Unity.exe` have this project open? Lock file + process check is done by the caller (sysinfo-free here).
 pub fn lockfile_present(path: &Path) -> bool {
     path.join("Temp/UnityLockfile").exists()
@@ -132,7 +117,6 @@ pub fn lockfile_present(path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tokio_util::sync::CancellationToken;
 
     fn mk_project(root: &Path, with_sdk: bool) {
         std::fs::create_dir_all(root.join("Assets")).unwrap();
@@ -175,15 +159,4 @@ mod tests {
         assert_eq!(found, vec![t.path().join("a"), t.path().join("group/b")]);
     }
 
-    #[test]
-    fn dir_size_counts_and_cancels() {
-        let t = tempfile::tempdir().unwrap();
-        std::fs::write(t.path().join("a"), [0u8; 10]).unwrap();
-        std::fs::create_dir(t.path().join("d")).unwrap();
-        std::fs::write(t.path().join("d/b"), [0u8; 5]).unwrap();
-        assert_eq!(dir_size(t.path(), &CancellationToken::new()).unwrap(), 15);
-        let c = CancellationToken::new();
-        c.cancel();
-        assert!(matches!(dir_size(t.path(), &c), Err(AppError::Cancelled)));
-    }
 }

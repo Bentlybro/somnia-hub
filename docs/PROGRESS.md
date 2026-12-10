@@ -51,3 +51,6 @@ Packages that need a newer Unity than the project's can be installed. The app wa
 ## 2026-12-10 VRChat-only dependency declarations
 Poiyomi failed to install: ThryEditor is declared only in `vpmDependencies`. It is now added as an ordinary UPM dependency, shown in the review dialog. See TEST_RESULTS.md.
 Later: the dialog asks whether to add prerequisite packages.
+
+## 2026-12-10 Cleanup
+Removed from the repository: the Tauri prototype `app/` (kept locally), old screenshots, unused icons, `gen_i18n.py`, the unused manifest editing path and 23 unused strings. The debug and UI review notes (BUG_TRACKER, DEBUG_PLAN, DEBUG_REPORT, TEST_MATRIX, PERFORMANCE_REPORT, UI_REVIEW) are kept locally only.

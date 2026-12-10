@@ -7,9 +7,9 @@
 - **Unity registry** cannot list its catalog (no search API): exact package names only.
 - Unity itself accepts dependency cycles and a `unity` field newer than the Editor; the tool shows what the lock says.
 - **No automated tests** for B13/B14/B15 (egui scroll and dialog flow); checked on the real window.
-- **Tooling caveats** (not app bugs): the computer-use screenshot washes out the light theme; the first click after a focus change is often dropped unless the pointer is moved over the target first; `gen_i18n.py` is obsolete and disabled (never run it).
+- **Tooling caveats** (not app bugs): the computer-use screenshot washes out the light theme; the first click after a focus change is often dropped unless the pointer is moved over the target first;
 - The test repo `https://github.com/Yumiiiiiiiii/somnia-hub-upm-test` (private) still exists; delete it when no longer needed.
-- **UI review leftovers**: the extra-editor-folder picker and a real extra editor folder were not exercised; no automated visual-regression tests exist (only layout-containment tests). The Unity CLI picker, version submenu, light-theme icons and English at 860 pt were checked later (UI_REVIEW follow-up 8). The project-list favourite mark next to a name is still the ★ glyph.
+- **UI review leftovers**: the extra-editor-folder picker and a real extra editor folder were not exercised; no automated visual-regression tests exist (only layout-containment tests). The Unity CLI picker, version submenu, light-theme icons and English at 860 pt were checked later. The project-list favourite mark next to a name is still the ★ glyph.
 - **Accessibility names**: the manage icon in the project list and the nav item are both named "Manage project".
 - GUI tests can time out under heavy CPU load (seen once during a parallel build); they pass on rerun.
 - A package made for a newer Unity than the project's is installed on request, but it can leave the project with compile errors (Safe Mode on next open). Undo from History.

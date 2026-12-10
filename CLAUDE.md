@@ -1,6 +1,6 @@
 # CLAUDE.md — Somnium Space Project Manager (working name: "Somnia Hub")
 
-Goal: ALCOM-like Unity project manager for Somnium Space creators (native Rust: eframe/egui, crate in hub/; legacy Tauri+React prototype kept in app/).
+Goal: ALCOM-like Unity project manager for Somnium Space creators (native Rust: eframe/egui, crate in hub/; legacy Tauri+React prototype kept locally in app/, not committed).
 Full requirements: docs/TASKS.md (condensed from the original brief). Resume work from docs/HANDOFF.md. Screenshots of the native UI: SOMNIA_SHOT_DIR/SOMNIA_SHOT_PAGES/SOMNIA_SHOT_LANG/SOMNIA_SHOT_THEME env vars (hub/src/ui/shot.rs).
 
 ## Rules (from the brief)

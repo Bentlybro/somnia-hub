@@ -201,11 +201,6 @@ impl App {
         }));
     }
 
-    /// Like `run` for blocking work.
-    pub fn run_blocking<T: Send + 'static>(&mut self, f: impl FnOnce() -> crate::error::Result<T> + Send + 'static, then: impl FnOnce(&mut App, T) + 'static) {
-        self.run(async move { tokio::task::spawn_blocking(f).await.map_err(|e| AppError::Other(e.to_string()))? }, then);
-    }
-
     fn poll_jobs(&mut self) {
         let mut jobs = std::mem::take(&mut self.jobs);
         jobs.retain_mut(|j| !j(self));

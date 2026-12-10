@@ -4,7 +4,7 @@
 use crate::error::{AppError, Result};
 use crate::settings::atomic_write;
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
 pub const UNITY_REGISTRY: &str = "https://packages.unity.com";
@@ -105,64 +105,9 @@ pub fn valid_package_name(n: &str) -> bool {
         && n.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '-' | '_'))
 }
 
-fn valid_version(v: &str) -> bool {
-    !v.trim().is_empty() && v.len() < 300 && !v.contains(['\n', '\r', '\0'])
-}
-
-fn deps_mut(m: &mut Value) -> Result<&mut Map<String, Value>> {
-    let obj = m.as_object_mut().ok_or_else(|| AppError::Other("manifest is not an object".into()))?;
-    let d = obj.entry("dependencies").or_insert_with(|| json!({}));
-    d.as_object_mut().ok_or_else(|| AppError::Other("dependencies is not an object".into()))
-}
-
-pub fn set_dependency(project: &Path, name: &str, version: &str) -> Result<()> {
-    if !valid_package_name(name) {
-        return Err(AppError::Other("bad_package_name".into()));
-    }
-    if !valid_version(version) {
-        return Err(AppError::Other("bad_version".into()));
-    }
-    let mut m = read_manifest(project)?;
-    deps_mut(&mut m)?.insert(name.to_string(), Value::String(version.trim().to_string()));
-    write_manifest(project, &m)
-}
-
-pub fn remove_dependency(project: &Path, name: &str) -> Result<()> {
-    let mut m = read_manifest(project)?;
-    if deps_mut(&mut m)?.shift_remove(name).is_none() {
-        return Err(AppError::NotFound(name.to_string()));
-    }
-    write_manifest(project, &m)
-}
-
-pub fn save_scoped_registry(project: &Path, reg: &Scoped) -> Result<()> {
-    let u = reqwest::Url::parse(&reg.url).map_err(|_| AppError::Other("bad_url".into()))?;
-    // credentials belong in ~/.upmconfig.toml, never in a URL that is copied into manifest.json, settings and error text
-    if u.scheme() != "https" || reg.name.trim().is_empty() || !u.username().is_empty() || u.password().is_some() || u.query().is_some() || u.fragment().is_some() {
-        return Err(AppError::Other("bad_url".into()));
-    }
-    let scopes: Vec<&str> = reg.scopes.iter().map(|s| s.trim()).filter(|s| !s.is_empty()).collect();
-    if scopes.is_empty() || !scopes.iter().all(|s| valid_package_name(s) || s.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '-' | '_'))) {
-        return Err(AppError::Other("bad_scopes".into()));
-    }
-    let mut m = read_manifest(project)?;
-    let obj = m.as_object_mut().unwrap();
-    let arr = obj.entry("scopedRegistries").or_insert_with(|| json!([]));
-    let arr = arr.as_array_mut().ok_or_else(|| AppError::Other("scopedRegistries is not an array".into()))?;
-    let pos = arr.iter().position(|r| r.get("name").and_then(Value::as_str) == Some(reg.name.as_str()));
-    // Update in place so unknown per-registry keys survive.
-    let entry = match pos {
-        Some(i) => &mut arr[i],
-        None => {
-            arr.push(json!({}));
-            arr.last_mut().unwrap()
-        }
-    };
-    let e = entry.as_object_mut().ok_or_else(|| AppError::Other("registry entry is not an object".into()))?;
-    e.insert("name".into(), json!(reg.name.trim()));
-    e.insert("url".into(), json!(reg.url.trim()));
-    e.insert("scopes".into(), json!(scopes));
-    write_manifest(project, &m)
+/// Whether two registry URLs name the same registry (case and a trailing slash do not matter).
+pub fn same_registry(a: &str, b: &str) -> bool {
+    a.trim_end_matches('/').eq_ignore_ascii_case(b.trim_end_matches('/'))
 }
 
 /// Add `reg` to `scopedRegistries` of an in-memory manifest, or extend the entry with the same URL
@@ -180,8 +125,7 @@ pub fn merge_scoped(m: &mut Value, reg: &Scoped) -> Result<()> {
     let obj = m.as_object_mut().ok_or_else(|| AppError::Other("manifest is not an object".into()))?;
     let arr = obj.entry("scopedRegistries").or_insert_with(|| json!([]));
     let arr = arr.as_array_mut().ok_or_else(|| AppError::Other("scopedRegistries is not an array".into()))?;
-    let norm = |s: &str| s.trim_end_matches('/').to_ascii_lowercase();
-    let pos = arr.iter().position(|r| r.get("url").and_then(Value::as_str).is_some_and(|x| norm(x) == norm(&reg.url)));
+    let pos = arr.iter().position(|r| r.get("url").and_then(Value::as_str).is_some_and(|x| same_registry(x, &reg.url)));
     match pos {
         Some(i) => {
             let e = arr[i].as_object_mut().ok_or_else(|| AppError::Other("registry entry is not an object".into()))?;
@@ -235,7 +179,8 @@ pub struct SearchResult {
     pub items: Vec<PackageInfo>,
 }
 
-fn ver_key(v: &str) -> (Vec<u64>, bool, String) {
+/// Sort key of a semver-like version: numbers, then releases after their pre-releases.
+pub(crate) fn ver_key(v: &str) -> (Vec<u64>, bool, String) {
     let (core, pre) = v.split_once('-').map(|(a, b)| (a, Some(b))).unwrap_or((v, None));
     let nums = core.split('.').map(|p| p.parse().unwrap_or(0)).collect();
     (nums, pre.is_none(), pre.unwrap_or("").to_string())
@@ -492,20 +437,6 @@ mod tests {
 }"#;
 
     #[test]
-    fn edit_preserves_unknown_keys_and_order() {
-        let d = proj(M);
-        set_dependency(d.path(), "com.b.pkg", "1.2.3").unwrap();
-        remove_dependency(d.path(), "com.unity.ugui").unwrap();
-        let v = read_manifest(d.path()).unwrap();
-        let keys: Vec<_> = v.as_object().unwrap().keys().cloned().collect();
-        assert_eq!(keys, ["zeta", "dependencies", "scopedRegistries", "testables"]);
-        assert_eq!(v["zeta"]["keep"][1], 2);
-        assert_eq!(v["dependencies"]["com.b.pkg"], "1.2.3");
-        assert!(v["dependencies"].get("com.unity.ugui").is_none());
-        assert_eq!(v["scopedRegistries"][0]["extra"], true);
-    }
-
-    #[test]
     fn classify_and_view() {
         let v = view(&serde_json::from_str(M).unwrap());
         let src: Vec<_> = v.dependencies.iter().map(|d| d.source.as_str()).collect();
@@ -514,26 +445,11 @@ mod tests {
     }
 
     #[test]
-    fn scoped_registry_update_keeps_extra_and_remove_cleans() {
+    fn removing_the_last_registry_drops_the_list() {
         let d = proj(M);
-        save_scoped_registry(d.path(), &Scoped { name: "OpenUPM".into(), url: "https://package.openupm.com".into(), scopes: vec!["com.a".into(), "com.b".into()] }).unwrap();
-        let v = read_manifest(d.path()).unwrap();
-        assert_eq!(v["scopedRegistries"][0]["extra"], true);
-        assert_eq!(v["scopedRegistries"][0]["scopes"].as_array().unwrap().len(), 2);
         remove_scoped_registry(d.path(), "OpenUPM").unwrap();
         assert!(read_manifest(d.path()).unwrap().get("scopedRegistries").is_none());
         assert!(matches!(remove_scoped_registry(d.path(), "OpenUPM"), Err(AppError::NotFound(_))));
-    }
-
-    #[test]
-    fn rejects_bad_input() {
-        let d = proj(M);
-        assert!(set_dependency(d.path(), "Bad Name", "1.0.0").is_err());
-        assert!(set_dependency(d.path(), "com.ok.pkg", "").is_err());
-        assert!(save_scoped_registry(d.path(), &Scoped { name: "x".into(), url: "http://insecure.example".into(), scopes: vec!["com.a".into()] }).is_err());
-        assert!(save_scoped_registry(d.path(), &Scoped { name: "x".into(), url: "https://ok.example".into(), scopes: vec![] }).is_err());
-        // untouched on failure
-        assert_eq!(std::fs::read_to_string(manifest_path(d.path())).unwrap(), M);
     }
 
     #[test]
@@ -550,7 +466,7 @@ mod tests {
         let d = proj(M);
         let root = tempfile::tempdir().unwrap();
         snapshot(d.path(), root.path(), "id-1", 1_000, 2).unwrap();
-        set_dependency(d.path(), "com.b.pkg", "1.0.0").unwrap();
+        std::fs::write(manifest_path(d.path()), r#"{"dependencies":{"com.b.pkg":"1.0.0"}}"#).unwrap();
         snapshot(d.path(), root.path(), "id-1", 1_000, 2).unwrap(); // same second -> distinct name
         snapshot(d.path(), root.path(), "id-1", 2_000, 2).unwrap();
         let l = list_snapshots(root.path(), "id-1");

@@ -1,5 +1,18 @@
+# build output
 node_modules/
 dist/
 target/
-app/src-tauri/gen/
 *.part
+
+# local only, not uploaded
+testdata/
+/app/
+hub/shots/
+
+# working notes of the debug and UI review passes
+docs/BUG_TRACKER.md
+docs/DEBUG_PLAN.md
+docs/DEBUG_REPORT.md
+docs/TEST_MATRIX.md
+docs/PERFORMANCE_REPORT.md
+docs/UI_REVIEW.md

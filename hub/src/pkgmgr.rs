@@ -246,13 +246,12 @@ pub fn registry_for<'a>(name: &str, scoped: &'a [Scoped]) -> Option<&'a Scoped> 
 /// already routes it there. The URL being listed is not enough: its scopes must cover the name. `app` is the same
 /// registry as saved in this app (its name and scopes), when there is one.
 pub fn registry_op(url: &str, name: &str, scoped: &[Scoped], app: Option<(&str, &[String])>) -> Option<Scoped> {
-    let norm = |u: &str| u.trim_end_matches('/').to_ascii_lowercase();
-    if registry_for(name, scoped).is_some_and(|r| norm(&r.url) == norm(url)) {
+    if registry_for(name, scoped).is_some_and(|r| upm::same_registry(&r.url, url)) {
         return None;
     }
     let covering: Vec<String> = app.map(|(_, s)| s.iter().filter(|s| name == s.as_str() || name.starts_with(&format!("{s}."))).cloned().collect()).unwrap_or_default();
     let scopes = if covering.is_empty() { vec![name.to_string()] } else { covering };
-    let in_project = scoped.iter().find(|r| norm(&r.url) == norm(url)).map(|r| r.name.clone());
+    let in_project = scoped.iter().find(|r| upm::same_registry(&r.url, url)).map(|r| r.name.clone());
     let label = in_project.or_else(|| app.map(|(n, _)| n.to_string())).unwrap_or_else(|| url.trim_start_matches("https://").to_string());
     Some(Scoped { name: label, url: url.to_string(), scopes })
 }
@@ -533,12 +532,7 @@ pub const SDK_REQUIRED: &[&str] = &[
 ];
 
 fn ver_cmp(a: &str, b: &str) -> std::cmp::Ordering {
-    let key = |v: &str| {
-        let (core, pre) = v.split_once('-').map(|(a, b)| (a, Some(b))).unwrap_or((v, None));
-        let n: Vec<u64> = core.split('.').map(|p| p.parse().unwrap_or(0)).collect();
-        (n, pre.is_none(), pre.unwrap_or("").to_string())
-    };
-    key(a).cmp(&key(b))
+    upm::ver_key(a).cmp(&upm::ver_key(b))
 }
 
 pub fn is_prerelease(v: &str) -> bool {
@@ -680,7 +674,7 @@ pub fn plan(pk: &ProjectPackages, project_unity: Option<&str>, ops: &[(Op, Targe
                 (kind, from, Some(version.clone()))
             }
             Op::Registry(r) => {
-                let known = pk.scoped.iter().find(|x| x.url.trim_end_matches('/') == r.url.trim_end_matches('/'));
+                let known = pk.scoped.iter().find(|x| upm::same_registry(&x.url, &r.url));
                 let missing: Vec<&String> = r.scopes.iter().filter(|s| !known.is_some_and(|k| k.scopes.contains(s))).collect();
                 if missing.is_empty() {
                     notes.push(Note { level: Level::Info, code: "registry_present", args: vec![] });
@@ -1162,6 +1156,36 @@ mod tests {
         rollback(d.path(), &cp).unwrap();
         assert_eq!(std::fs::read_to_string(upm::manifest_path(d.path())).unwrap(), m);
         assert_eq!(std::fs::read_to_string(lock_path(d.path())).unwrap(), LOCK);
+    }
+
+    #[test]
+    fn apply_keeps_unknown_keys_and_order() {
+        let d = proj(r#"{"zeta":{"keep":[1,2]},"dependencies":{"com.unity.ugui":"2.0.0"},"scopedRegistries":[{"name":"OpenUPM","url":"https://package.openupm.com","scopes":["com.a"],"extra":true}],"testables":["com.a"]}"#, None);
+        let hash = load(d.path()).unwrap().manifest_hash;
+        apply(d.path(), &[Op::Set { name: "com.b.pkg".into(), version: "1.2.3".into() }, Op::Remove { name: "com.unity.ugui".into() }], &hash).unwrap();
+        let v = upm::read_manifest(d.path()).unwrap();
+        assert_eq!(v.as_object().unwrap().keys().collect::<Vec<_>>(), ["zeta", "dependencies", "scopedRegistries", "testables"]);
+        assert_eq!(v["zeta"]["keep"][1], 2);
+        assert_eq!(v["dependencies"]["com.b.pkg"], "1.2.3");
+        assert!(v["dependencies"].get("com.unity.ugui").is_none());
+        assert_eq!(v["scopedRegistries"][0]["extra"], true);
+    }
+
+    #[test]
+    fn apply_refuses_bad_input_and_leaves_the_file() {
+        let m = r#"{"dependencies":{}}"#;
+        let d = proj(m, None);
+        let hash = load(d.path()).unwrap().manifest_hash;
+        let reg = |url: &str, scopes: &[&str]| Op::Registry(Scoped { name: "x".into(), url: url.into(), scopes: scopes.iter().map(|s| s.to_string()).collect() });
+        for op in [
+            Op::Set { name: "Bad Name".into(), version: "1.0.0".into() },
+            Op::Set { name: "com.ok.pkg".into(), version: "".into() },
+            reg("http://insecure.example", &["com.a"]),
+            reg("https://ok.example", &[]),
+        ] {
+            assert!(apply(d.path(), std::slice::from_ref(&op), &hash).is_err(), "{op:?}");
+        }
+        assert_eq!(std::fs::read_to_string(upm::manifest_path(d.path())).unwrap(), m);
     }
 
     #[test]
