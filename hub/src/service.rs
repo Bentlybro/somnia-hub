@@ -642,7 +642,10 @@ pub async fn update_sdk(s: &Arc<AppState>, id: String) -> Result<String> {
         })
         .await
         .map_err(|e| AppError::Other(e.to_string()))?;
-        let _ = std::fs::remove_dir_all(&root);
+        if let Some(kept) = crate::sdk_update::cleanup_work_dir(&root, res.is_ok()) {
+            let e = res.err().map(|e| e.to_string()).unwrap_or_default();
+            return Err(AppError::Integrity(format!("{e}; original SDK files kept in {}", kept.display())));
+        }
         let fp = res?;
         let stt = ctx.app.clone();
         let db = stt.db.lock().unwrap();
