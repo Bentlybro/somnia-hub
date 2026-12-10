@@ -44,3 +44,6 @@ Open an issue in the project repository (none exists yet; nothing has been publi
 
 ## private レジストリ認証情報
 `%USERPROFILE%\.upmconfig.toml` に平文で保存（Unity 本体と共有する仕様のため）。ログ・UI・DB にはシークレットを出さない。https のみ許可。制御文字を含む値は拒否。Authorization は当該レジストリのみに送信（リダイレクトで別オリジンへは reqwest が転送しない）。
+
+## Asset Store account check
+Only on the user's click. The app starts a visible Editor on its own project under the app data folder; the Editor uses its own Unity Hub sign-in. No token is read, passed, stored or logged by this app; only a yes/no per supported asset is written.

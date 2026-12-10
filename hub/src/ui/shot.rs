@@ -66,7 +66,7 @@ impl App {
                     self.go(Page::Packages);
                     self.pk.tab = super::packages::Tab::Registries;
                 } else if name == "dlg-asset" {
-                    self.open_dialog(super::dialogs::Dialog::AssetMissing { project: String::new(), id: "242307" });
+                    self.open_dialog(super::dialogs::Dialog::AssetMissing { project: String::new(), id: "242307", owned: false });
                 } else if let Some(p) = page_of(&name) {
                     if let Ok(project) = std::env::var("SOMNIA_SHOT_PROJECT") {
                         let _ = crate::service::add_project(&self.st, project);

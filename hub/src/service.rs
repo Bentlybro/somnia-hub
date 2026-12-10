@@ -978,6 +978,40 @@ pub fn asset_states(s: &Arc<AppState>, id: &str) -> Result<Vec<AssetState>> {
         .collect())
 }
 
+/// Ask the Unity account which supported assets it has bought. A visible Editor is started on the app's own
+/// throwaway project, because only that signs in through Unity Hub (batch mode does not). It closes itself.
+pub async fn asset_owned(s: &Arc<AppState>, id: String) -> Result<Vec<(&'static str, bool)>> {
+    let (row, p) = project_path(s, &id)?;
+    let want = wanted_unity(&row, &p).ok_or_else(|| AppError::Other("no_unity_version".into()))?;
+    let editor = find_editor(s, &want).await.ok_or_else(|| AppError::NotFound(format!("editor {want}")))?;
+    let dir = s.paths.data.join("asset-check");
+    let _lock = project_lock("asset-check").await;
+    ensure_closed(&dir).await?;
+    crate::assetstore::write_probe_project(&dir, &want)?;
+    let out = dir.join("result.txt");
+    let _ = std::fs::remove_file(&out);
+    let log = s.paths.data.join("logs").join("asset-check.log");
+    std::fs::create_dir_all(s.paths.data.join("logs"))?;
+    let wanted = crate::assetstore::SUPPORTED.iter().map(|a| format!("{}|{}", a.id, a.name)).collect::<Vec<_>>().join(";");
+    let mut child = crate::procutil::tokio_cmd(&editor.path)
+        .arg("-projectPath")
+        .arg(&dir)
+        .args(["-executeMethod", "SomniaOwnership.Run", "-logFile"])
+        .arg(&log)
+        .env("SOMNIA_ASSETS", wanted)
+        .env("SOMNIA_OWNERSHIP_OUT", &out)
+        .spawn()?;
+    // the script gives up after two minutes; the rest is the first import of the empty project
+    if tokio::time::timeout(std::time::Duration::from_secs(6 * 60), child.wait()).await.is_err() {
+        let _ = child.kill().await;
+    }
+    let text = std::fs::read_to_string(&out).map_err(|_| AppError::Other(format!("asset_check: (log: {})", log.display())))?;
+    crate::assetstore::parse_ownership(&text).map_err(|e| match e.as_str() {
+        "signed_out" => AppError::Other("asset_signed_out".into()),
+        _ => AppError::Other(format!("asset_check: {e} (log: {})", log.display())),
+    })
+}
+
 /// Import a downloaded Asset Store package with Unity in batch mode. The target folder must not exist yet, so a
 /// failed or cancelled import is undone by removing exactly that folder.
 pub async fn asset_import(s: &Arc<AppState>, id: String, asset: &'static crate::assetstore::Asset, file: PathBuf) -> Result<String> {

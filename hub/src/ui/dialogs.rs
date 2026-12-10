@@ -29,8 +29,9 @@ pub enum Dialog {
     Install { list: Shared<Vec<Available>>, pre: bool, ver: String, cs: String, plan: Shared<PlanState>, asked: (String, String), req: Arc<std::sync::atomic::AtomicU64> },
     History { id: String, items: Shared<Vec<Snapshot>> },
     PkPlan { id: String, hash: String, plan: crate::pkgmgr::ChangePlan, prereqs: bool, ack: bool, resolve: bool, can_resolve: bool },
-    /// No downloaded copy was found: the store page is open; offer to pick the file by hand.
-    AssetMissing { project: String, id: &'static str },
+    /// No downloaded copy was found: say how to get one (the store page is already open unless the account owns
+    /// it) and offer to pick the file by hand.
+    AssetMissing { project: String, id: &'static str, owned: bool },
 }
 
 #[derive(Clone)]
@@ -163,9 +164,9 @@ impl App {
                 }
                 !cancel
             }
-            Dialog::AssetMissing { project, id } => {
+            Dialog::AssetMissing { project, id, owned } => {
                 let Some(a) = crate::assetstore::asset(id) else { return false };
-                ui.label(self.tf("asset.missing", &[("name", a.name)]));
+                ui.label(self.tf(if *owned { "asset.missingOwned" } else { "asset.missing" }, &[("name", a.name)]));
                 ui.add_space(4.0);
                 ui.hyperlink_to(self.t("asset.storePage"), crate::assetstore::store_url(a));
                 let (pick, cancel) = self.footer(ui, &self.t("asset.pick"), true);

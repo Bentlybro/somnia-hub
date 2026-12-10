@@ -80,6 +80,9 @@ pub struct PackagesState {
     changelog: Option<(String, Option<String>)>,
     // add
     assets: Vec<service::AssetState>,
+    /// What the account said it has bought, once asked (kept for this run of the app).
+    owned: HashMap<&'static str, bool>,
+    owned_busy: bool,
     mode: AddMode,
     reg: String,
     text: String,
@@ -881,6 +884,17 @@ impl App {
         if !editor {
             ui.label(RichText::new(self.tf("asset.needEditor", &[("v", &version)])).color(pal.warn));
         }
+        ui.horizontal_wrapped(|ui| {
+            if ui.add_enabled(editor && !self.pk.owned_busy, egui::Button::new(self.t("asset.check"))).clicked() {
+                self.pk_asset_check();
+            }
+            if self.pk.owned_busy {
+                ui.spinner();
+                muted(ui, &self.t("asset.checking"));
+            } else {
+                muted(ui, &self.t("asset.checkHint"));
+            }
+        });
         ui.add_space(4.0);
         for st in self.pk.assets.clone() {
             let Some(a) = assetstore::asset(st.id) else { continue };
@@ -891,7 +905,11 @@ impl App {
                     match (&st.download, st.installed) {
                         (_, true) => badge(ui, &self.t("asset.installed"), Tone::Ok),
                         (Some(d), false) => badge(ui, &self.tf("asset.downloaded", &[("v", &d.version)]), Tone::Accent),
-                        (None, false) => badge(ui, &self.t("asset.notDownloaded"), Tone::Neutral),
+                        (None, false) => match self.pk.owned.get(a.id) {
+                            Some(true) => badge(ui, &self.t("asset.bought"), Tone::Accent),
+                            Some(false) => badge(ui, &self.t("asset.notBought"), Tone::Warn),
+                            None => badge(ui, &self.t("asset.notDownloaded"), Tone::Neutral),
+                        },
                     };
                 });
                 muted(ui, a.publisher);
@@ -918,10 +936,26 @@ impl App {
                 self.open_dialog(Dialog::Confirm { message, label, on_yes: Some(Box::new(move |app| app.asset_import_now(project, a, d.path))) });
             }
             None => {
-                ctx.open_url(egui::OpenUrl::new_tab(assetstore::store_url(a)));
-                self.open_dialog(Dialog::AssetMissing { project, id: a.id });
+                let owned = self.pk.owned.get(a.id) == Some(&true);
+                if !owned {
+                    ctx.open_url(egui::OpenUrl::new_tab(assetstore::store_url(a)));
+                }
+                self.open_dialog(Dialog::AssetMissing { project, id: a.id, owned });
             }
         }
+    }
+
+    fn pk_asset_check(&mut self) {
+        self.pk.owned_busy = true;
+        let (st, id) = (self.st.clone(), self.pk.pid.clone());
+        // wrapped in Ok so a failure also ends the busy state
+        self.run(async move { Ok(service::asset_owned(&st, id).await) }, |a, r| {
+            a.pk.owned_busy = false;
+            match r {
+                Ok(v) => a.pk.owned = v.into_iter().collect(),
+                Err(e) => a.fail(e),
+            }
+        });
     }
 
     pub fn asset_import_now(&mut self, project: String, a: &'static assetstore::Asset, file: std::path::PathBuf) {

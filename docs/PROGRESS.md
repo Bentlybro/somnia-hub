@@ -57,3 +57,4 @@ Removed from the repository: the Tauri prototype `app/` (kept locally), old scre
 
 ## 2026-12-10 Asset Store plug-ins
 Dynamic Bone and Magica Cloth 2 can be imported from the Add tab when Unity has downloaded them; otherwise the store page opens. New `hub/src/assetstore.rs`. Committed and installed on 2026-12-10.
+Later: the tab can also ask the Unity account (through a signed-in Editor) what was bought. Committed and installed on 2026-12-10.

@@ -629,3 +629,19 @@ fn real_asset_store_import() {
         }
     });
 }
+
+/// Needs Unity Hub running and signed in to an account that owns both plug-ins.
+#[test]
+#[ignore]
+fn real_asset_ownership() {
+    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+    let work = env("SOMNIA_PKG_DIR");
+    let p = work.join("SvcOwner");
+    make_project(&p, "6000.3.28f1");
+    let st = app_state(&work, &rt);
+    let r = service::add_project(&st, p.to_string_lossy().into()).unwrap();
+    let t = std::time::Instant::now();
+    let owned = rt.block_on(service::asset_owned(&st, r.id)).unwrap();
+    println!("owned={owned:?} in {:?}", t.elapsed());
+    assert_eq!(owned, [("16743", true), ("242307", true)]);
+}

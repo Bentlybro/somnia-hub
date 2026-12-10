@@ -1,8 +1,9 @@
 //! The paid Asset Store plug-ins Somnium Space supports.
 //!
-//! Unity has no public way to ask which assets an account owns, and the app never touches the account token.
-//! The evidence used instead is the file Unity downloads into the Asset Store cache, which only an owner can
-//! get. Its gzip header carries the store's own metadata, so the asset is identified by id, not by file name.
+//! The app never touches the account token. A file Unity downloaded into the Asset Store cache proves ownership
+//! by itself (only an owner can get it); its gzip header carries the store's metadata, so the asset is identified
+//! by id, not by file name. On request, a signed-in Editor can also be asked what the account has bought
+//! (`assetstore_probe.cs`).
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -73,6 +74,28 @@ pub fn find(root: &Path, a: &Asset) -> Option<Download> {
         })
 }
 
+/// The Editor script that asks the signed-in account (run in the app's own throwaway project).
+pub const PROBE: &str = include_str!("assetstore_probe.cs");
+
+/// Write the throwaway project the ownership check runs in. The script is always refreshed.
+pub fn write_probe_project(dir: &Path, unity: &str) -> std::io::Result<()> {
+    for d in ["Assets/Editor", "Packages", "ProjectSettings"] {
+        std::fs::create_dir_all(dir.join(d))?;
+    }
+    std::fs::write(dir.join("Assets/Editor/SomniaOwnership.cs"), PROBE)?;
+    std::fs::write(dir.join("Packages/manifest.json"), r#"{"dependencies":{"com.unity.modules.unitywebrequest":"1.0.0","com.unity.modules.jsonserialize":"1.0.0"}}"#)?;
+    std::fs::write(dir.join("ProjectSettings/ProjectVersion.txt"), format!("m_EditorVersion: {unity}\n"))
+}
+
+/// The probe's answer: one `<id> true|false` line per asset, or `error <code>`.
+pub fn parse_ownership(text: &str) -> Result<Vec<(&'static str, bool)>, String> {
+    if let Some(e) = text.lines().find_map(|l| l.strip_prefix("error ")) {
+        return Err(e.trim().to_string());
+    }
+    let found: Vec<_> = text.lines().filter_map(|l| l.trim().split_once(' ')).filter_map(|(id, v)| Some((asset(id)?.id, v.parse().ok()?))).collect();
+    if found.len() == SUPPORTED.len() { Ok(found) } else { Err("incomplete".into()) }
+}
+
 pub fn installed(project: &Path, a: &Asset) -> bool {
     project.join("Assets").join(a.folder).is_dir()
 }
@@ -112,6 +135,13 @@ mod tests {
         assert_eq!(find(t.path(), asset("16743").unwrap()).unwrap().version, "1.3.4");
         assert_eq!(find(t.path(), asset("242307").unwrap()), None);
         assert_eq!(find(&t.path().join("missing"), asset("16743").unwrap()), None);
+    }
+
+    #[test]
+    fn ownership_answers_need_every_asset() {
+        assert_eq!(parse_ownership("16743 true\r\n242307 false\r\n"), Ok(vec![("16743", true), ("242307", false)]));
+        assert_eq!(parse_ownership("16743 true\nerror store_refused\n"), Err("store_refused".into()));
+        assert_eq!(parse_ownership("16743 true\n"), Err("incomplete".into()));
     }
 
     #[test]
