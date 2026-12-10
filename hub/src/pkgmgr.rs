@@ -842,11 +842,16 @@ pub fn stage_from_log(log: &str) -> Stage {
 /// Run `Unity -batchmode -quit` on the project so Unity itself resolves packages and rewrites the lock file.
 /// The caller must have verified that the project is not open. Cancel kills the whole process tree.
 pub async fn resolve_with_unity(editor: &Path, project: &Path, log: &Path, cancel: tokio_util::sync::CancellationToken, timeout: std::time::Duration, on_stage: impl Fn(Stage)) -> Result<ResolveReport> {
+    run_unity(editor, project, &[], log, cancel, timeout, on_stage).await
+}
+
+/// The same batch run with extra arguments (e.g. `-importPackage <file>`).
+pub async fn run_unity(editor: &Path, project: &Path, extra: &[&std::ffi::OsStr], log: &Path, cancel: tokio_util::sync::CancellationToken, timeout: std::time::Duration, on_stage: impl Fn(Stage)) -> Result<ResolveReport> {
     if let Some(d) = log.parent() {
         std::fs::create_dir_all(d)?;
     }
     let _ = std::fs::remove_file(log);
-    let mut child = crate::procutil::tokio_cmd(editor).arg("-batchmode").arg("-nographics").arg("-quit").arg("-projectPath").arg(project).arg("-logFile").arg(log).spawn()?;
+    let mut child = crate::procutil::tokio_cmd(editor).arg("-batchmode").arg("-nographics").arg("-quit").arg("-projectPath").arg(project).args(extra).arg("-logFile").arg(log).spawn()?;
     let pid = child.id();
     let start = std::time::Instant::now();
     let mut last = Stage::Starting;

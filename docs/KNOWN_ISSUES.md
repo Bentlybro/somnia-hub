@@ -16,3 +16,4 @@
 - With matching versions, compile errors still roll a package change back, including errors the project already had before the change.
 - Adding from a scoped registry adds a scope for the chosen package only. Its dependencies that live in the same registry need their own scope (Registries tab), or Unity cannot resolve them and the change is rolled back.
 - `vpmDependencies` are read only when a package is added or updated from a registry (not from Git, a folder or .tgz), and only as exact, `>=`, `^`, `~` or `x` ranges. One that cannot be found is warned about, not added. An already installed one that is too old is not updated automatically.
+- Asset Store plug-ins: a purchase that was never downloaded on this PC looks the same as no purchase. A custom cache location set inside Unity is not read (`ASSETSTORE_CACHE_PATH` is; otherwise pick the file). Updating an already imported plug-in is not offered.

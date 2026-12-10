@@ -29,6 +29,8 @@ pub enum Dialog {
     Install { list: Shared<Vec<Available>>, pre: bool, ver: String, cs: String, plan: Shared<PlanState>, asked: (String, String), req: Arc<std::sync::atomic::AtomicU64> },
     History { id: String, items: Shared<Vec<Snapshot>> },
     PkPlan { id: String, hash: String, plan: crate::pkgmgr::ChangePlan, prereqs: bool, ack: bool, resolve: bool, can_resolve: bool },
+    /// No downloaded copy was found: the store page is open; offer to pick the file by hand.
+    AssetMissing { project: String, id: &'static str },
 }
 
 #[derive(Clone)]
@@ -109,6 +111,7 @@ impl App {
             Dialog::Install { .. } => self.t("ed.installTitle"),
             Dialog::History { .. } => self.t("pkg.historyTitle"),
             Dialog::PkPlan { .. } => self.t("pkg.planTitle"),
+            Dialog::AssetMissing { .. } => self.t("asset.missingTitle"),
         };
         let wide = matches!(d, Dialog::PkPlan { .. });
         let mut keep = true;
@@ -156,6 +159,18 @@ impl App {
                     if let Some(f) = on_yes.take() {
                         f(self);
                     }
+                    return false;
+                }
+                !cancel
+            }
+            Dialog::AssetMissing { project, id } => {
+                let Some(a) = crate::assetstore::asset(id) else { return false };
+                ui.label(self.tf("asset.missing", &[("name", a.name)]));
+                ui.add_space(4.0);
+                ui.hyperlink_to(self.t("asset.storePage"), crate::assetstore::store_url(a));
+                let (pick, cancel) = self.footer(ui, &self.t("asset.pick"), true);
+                if pick && let Some(f) = rfd::FileDialog::new().add_filter("unitypackage", &["unitypackage"]).pick_file() {
+                    self.asset_import_now(project.clone(), a, f);
                     return false;
                 }
                 !cancel

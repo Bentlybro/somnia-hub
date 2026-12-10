@@ -583,3 +583,49 @@ fn real_newer_unity_package_installs_with_a_warning() {
         assert_eq!(pkgmgr::checkpoint(&p).unwrap().manifest, before.manifest);
     });
 }
+
+/// Needs both plug-ins downloaded into this PC's Asset Store cache. `SOMNIA_ASSET_PROJECT` points the run at an
+/// existing disposable project (e.g. a copy of the SDK); otherwise an empty one is made.
+#[test]
+#[ignore]
+fn real_asset_store_import() {
+    use somnia_hub::assetstore;
+    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+    let work = env("SOMNIA_PKG_DIR");
+    let p = match std::env::var("SOMNIA_ASSET_PROJECT") {
+        Ok(p) => PathBuf::from(p),
+        Err(_) => {
+            let p = work.join("SvcAsset");
+            let _ = std::fs::remove_dir_all(&p);
+            make_project(&p, "6000.3.28f1");
+            // the built-in modules the plug-ins use; a project made by Unity Hub or the SDK has them
+            std::fs::write(p.join("Packages/manifest.json"), r#"{"dependencies":{"com.unity.ugui":"2.0.0","com.unity.modules.animation":"1.0.0","com.unity.modules.physics":"1.0.0","com.unity.modules.imgui":"1.0.0","com.unity.modules.wind":"1.0.0","com.unity.modules.ui":"1.0.0","com.unity.modules.jsonserialize":"1.0.0"}}"#).unwrap();
+            p
+        }
+    };
+    for a in &assetstore::SUPPORTED {
+        assetstore::remove_import(&p, a).unwrap();
+    }
+    let st = app_state(&work, &rt);
+    let r = service::add_project(&st, p.to_string_lossy().into()).unwrap();
+    rt.block_on(async {
+        for a in &assetstore::SUPPORTED {
+            let d = assetstore::find(&assetstore::cache_root().unwrap(), a).unwrap_or_else(|| panic!("{} is not downloaded", a.name));
+            // a truncated copy keeps the store header but cannot be imported: nothing may stay behind
+            let bad = work.join("broken.unitypackage");
+            std::fs::write(&bad, &std::fs::read(&d.path).unwrap()[..4096]).unwrap();
+            let id = service::asset_import(&st, r.id.clone(), a, bad).await.unwrap();
+            let (state, err) = wait_task(&st, &id).await;
+            println!("{} truncated: {state:?} {err:?}", a.name);
+            assert_eq!(state, TaskState::Failed);
+            assert!(!assetstore::installed(&p, a));
+
+            let t = std::time::Instant::now();
+            let id = service::asset_import(&st, r.id.clone(), a, d.path.clone()).await.unwrap();
+            let (state, err) = wait_task(&st, &id).await;
+            println!("{} {}: {state:?} {err:?} in {:?}", a.name, d.version, t.elapsed());
+            assert_eq!((state, err), (TaskState::Done, None));
+            assert!(assetstore::installed(&p, a));
+        }
+    });
+}

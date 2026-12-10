@@ -512,3 +512,40 @@ fn settings_has_unity_cli_and_editor_folder_controls() {
     wait_for(&mut h, "Extra editor folders");
     assert!(has(&h, "Add folder…") && has(&h, "Found automatically"));
 }
+
+#[test]
+fn asset_store_tab_shows_what_is_downloaded_and_sends_the_rest_to_the_store() {
+    let f = fixture(true);
+    // a cache with only Dynamic Bone in it, in the store's package format
+    let json = r#"{"id":"16743","version":"1.3.4"}"#;
+    let mut b = vec![0x1f, 0x8b, 8, 4, 0, 0, 0, 0, 0, 0];
+    b.extend((json.len() as u16 + 4).to_le_bytes());
+    b.extend(b"A$");
+    b.extend((json.len() as u16).to_le_bytes());
+    b.extend(json.as_bytes());
+    let cache = f._dir.path().join("cache");
+    std::fs::create_dir_all(cache.join("Will Hong/Tools")).unwrap();
+    std::fs::write(cache.join("Will Hong/Tools/Dynamic Bone.unitypackage"), b).unwrap();
+    // SAFETY: only this test reads asset downloads; the others never depend on the variable
+    unsafe { std::env::set_var("ASSETSTORE_CACHE_PATH", &cache) };
+
+    let mut h = harness(&f);
+    wait_for(&mut h, "ZetaProj");
+    h.query_all(egui_kittest::kittest::by().label("Manage project")).next().unwrap().click();
+    wait_for(&mut h, "Installed");
+    h.get_by_label("Add").click();
+    wait_for(&mut h, "Asset Store");
+    h.get_by_label("Asset Store").click();
+    wait_for(&mut h, "Downloaded, version 1.3.4");
+    assert!(has(&h, "Not downloaded on this PC"));
+
+    settle(&mut h);
+    h.get_by_label("Add Magica Cloth 2").click();
+    let mut opened = false;
+    for _ in 0..6 {
+        h.step();
+        opened |= h.output().platform_output.commands.iter().any(|c| matches!(c, egui::OutputCommand::OpenUrl(u) if u.url.ends_with("/242307")));
+    }
+    assert!(opened, "the store page is opened");
+    wait_for(&mut h, "No downloaded copy found");
+}

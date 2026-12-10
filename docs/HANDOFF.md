@@ -49,3 +49,6 @@ GUI tests: `cargo test --test gui` (egui_kittest; App::frame + App::with_ctx). S
 
 ## 2026-12-09 final state
 Native hub/ is the product. All 6 debug docs are current (DEBUG_REPORT is the summary). Build/clippy/tests green; installer rebuilt with `cd hub/installer && makensis.exe -DVERSION=0.1.0 somnia-hub.nsi` (run from bash). Never run hub/gen_i18n.py (disabled). Open: B6 (unreproduced), items in KNOWN_ISSUES. Test projects live in testdata/ only; the private test repo Yumiiiiiiiii/somnia-hub-upm-test is still on GitHub (owner to delete).
+
+## 2026-12-10 Asset Store plug-ins
+Done and tested (TEST_RESULTS, RESEARCH R11). Committed and installed; not pushed.

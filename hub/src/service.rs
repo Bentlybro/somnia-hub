@@ -961,6 +961,70 @@ pub async fn pk_apply(s: &Arc<AppState>, id: String, ops: Vec<crate::pkgmgr::Op>
     }))
 }
 
+/// A supported Asset Store plug-in as it stands for one project.
+#[derive(Debug, Clone)]
+pub struct AssetState {
+    pub id: &'static str,
+    pub installed: bool,
+    pub download: Option<crate::assetstore::Download>,
+}
+
+pub fn asset_states(s: &Arc<AppState>, id: &str) -> Result<Vec<AssetState>> {
+    let (_, p) = project_path(s, id)?;
+    let root = crate::assetstore::cache_root();
+    Ok(crate::assetstore::SUPPORTED
+        .iter()
+        .map(|a| AssetState { id: a.id, installed: crate::assetstore::installed(&p, a), download: root.as_deref().and_then(|r| crate::assetstore::find(r, a)) })
+        .collect())
+}
+
+/// Import a downloaded Asset Store package with Unity in batch mode. The target folder must not exist yet, so a
+/// failed or cancelled import is undone by removing exactly that folder.
+pub async fn asset_import(s: &Arc<AppState>, id: String, asset: &'static crate::assetstore::Asset, file: PathBuf) -> Result<String> {
+    if crate::assetstore::read_meta(&file).is_none_or(|m| m.0 != asset.id) {
+        return Err(AppError::Other(format!("asset_wrong: {}", asset.name)));
+    }
+    let (row, p) = project_path(s, &id)?;
+    ensure_closed(&p).await?;
+    let want = wanted_unity(&row, &p).ok_or_else(|| AppError::Other("no_unity_version".into()))?;
+    let editor = find_editor(s, &want).await.ok_or_else(|| AppError::NotFound(format!("editor {want}")))?;
+    let (s2, title) = (s.clone(), row.name.clone());
+    Ok(start_task(s, "pkg_asset", title, move |ctx| async move {
+        let _lock = project_lock(&id).await;
+        ensure_closed(&p).await?;
+        if crate::assetstore::installed(&p, asset) {
+            return Err(AppError::Other(format!("asset_present: {}", asset.name)));
+        }
+        let log = resolve_log(&s2, &id).with_file_name(format!("import-{}-{}.log", asset.id, id));
+        let c = ctx.clone();
+        let args = [std::ffi::OsStr::new("-importPackage"), file.as_os_str()];
+        let r = crate::pkgmgr::run_unity(&editor.path, &p, &args, &log, ctx.cancel.clone(), std::time::Duration::from_secs(30 * 60), move |st| {
+            let (pct, d) = match st {
+                crate::pkgmgr::Stage::Starting => (15.0, "pm_start"),
+                crate::pkgmgr::Stage::Resolving => (45.0, "pm_resolve"),
+                crate::pkgmgr::Stage::Importing => (75.0, "pm_import"),
+            };
+            c.progress(Some(pct), Some(d.into()), None, None);
+        })
+        .await;
+        let r = r.and_then(|rep| {
+            if rep.compile_errors {
+                // name the first error: it usually says which module or package the project is missing
+                let first = std::fs::read_to_string(&rep.log).ok().and_then(|t| t.lines().find(|l| l.contains("error CS")).map(|l| l.chars().take(300).collect::<String>()));
+                Err(AppError::Other(format!("compile_errors: {} (log: {})", first.unwrap_or_default(), rep.log.display())))
+            } else if rep.exit_code != Some(0) || !crate::assetstore::installed(&p, asset) {
+                Err(AppError::Other(format!("asset_failed: (log: {})", rep.log.display())))
+            } else {
+                Ok(())
+            }
+        });
+        if r.is_err() {
+            crate::assetstore::remove_import(&p, asset).map_err(|e| AppError::Other(format!("rollback_failed: {e}")))?;
+        }
+        r
+    }))
+}
+
 /// Let Unity resolve whatever `manifest.json` already asks for (the "pending" packages).
 pub async fn pk_resolve(s: &Arc<AppState>, id: String) -> Result<String> {
     let (row, p) = project_path(s, &id)?;

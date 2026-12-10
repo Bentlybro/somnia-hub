@@ -2,6 +2,7 @@ use crate::tasks::TaskState;
 use super::dialogs::Dialog;
 use super::widgets::*;
 use super::{App, ToastKind};
+use crate::assetstore;
 use crate::pkgmgr::{self, Cat, Op, ProjectPackages, Row, State, Target};
 use crate::service::{self, Candidate, Latest, ProjectView, RegistryStatus};
 use crate::settings::RegistryEntry;
@@ -54,6 +55,7 @@ enum AddMode {
     #[default]
     Registry,
     Source,
+    AssetStore,
 }
 
 #[derive(Default)]
@@ -77,6 +79,7 @@ pub struct PackagesState {
     detail: Option<(String, Detail)>,
     changelog: Option<(String, Option<String>)>,
     // add
+    assets: Vec<service::AssetState>,
     mode: AddMode,
     reg: String,
     text: String,
@@ -129,6 +132,9 @@ impl App {
                     "registries" => Tab::Registries,
                     _ => Tab::Installed,
                 };
+                if t == "assets" {
+                    (a.pk.tab, a.pk.mode) = (Tab::Add, AddMode::AssetStore);
+                }
             }
             if let Ok(n) = std::env::var("SOMNIA_PK_SELECT") && a.pk.selected.is_none() {
                 a.pk.selected = Some(n.clone());
@@ -148,6 +154,7 @@ impl App {
         match service::pk_load(&self.st, self.pk.pid.clone()) {
             Ok(m) => {
                 self.pk.pins = service::pk_pins(&self.st, &self.pk.pid);
+                self.pk.assets = service::asset_states(&self.st, &self.pk.pid).unwrap_or_default();
                 let unchecked = self.pk.latest_pid == self.pk.pid && m.rows.iter().any(|r| r.direct && r.source == "registry" && !self.pk.latest.contains_key(&r.name));
                 self.pk.pk = Some(m);
                 if unchecked {
@@ -851,16 +858,78 @@ impl App {
 
     fn pk_add(&mut self, ui: &mut egui::Ui, pk: &ProjectPackages) {
         ui.set_max_width(ui.available_width().min(820.0));
-        let labels = [self.t("pkg.add.fromRegistry"), self.t("pkg.add.fromSource")];
-        let cur = if self.pk.mode == AddMode::Registry { 0 } else { 1 };
+        const MODES: [AddMode; 3] = [AddMode::Registry, AddMode::Source, AddMode::AssetStore];
+        let labels = [self.t("pkg.add.fromRegistry"), self.t("pkg.add.fromSource"), self.t("pkg.add.fromStore")];
+        let cur = MODES.iter().position(|m| *m == self.pk.mode).unwrap_or(0);
         if let Some(i) = seg(ui, &labels, cur) {
-            self.pk.mode = if i == 0 { AddMode::Registry } else { AddMode::Source };
+            self.pk.mode = MODES[i];
         }
         ui.add_space(8.0);
         match self.pk.mode {
             AddMode::Registry => self.pk_add_registry(ui, pk),
             AddMode::Source => self.pk_add_source(ui, pk),
+            AddMode::AssetStore => self.pk_add_assets(ui),
         }
+    }
+
+    fn pk_add_assets(&mut self, ui: &mut egui::Ui) {
+        let Some(p) = self.pk_project() else { return };
+        let (editor, version) = (p.editor_installed, p.required_unity.clone().unwrap_or_default());
+        let locked = self.pk_locked();
+        let pal = super::theme::palette(ui.ctx());
+        muted(ui, &self.t("asset.intro"));
+        if !editor {
+            ui.label(RichText::new(self.tf("asset.needEditor", &[("v", &version)])).color(pal.warn));
+        }
+        ui.add_space(4.0);
+        for st in self.pk.assets.clone() {
+            let Some(a) = assetstore::asset(st.id) else { continue };
+            card(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new(a.name).strong());
+                    match (&st.download, st.installed) {
+                        (_, true) => badge(ui, &self.t("asset.installed"), Tone::Ok),
+                        (Some(d), false) => badge(ui, &self.tf("asset.downloaded", &[("v", &d.version)]), Tone::Accent),
+                        (None, false) => badge(ui, &self.t("asset.notDownloaded"), Tone::Neutral),
+                    };
+                });
+                muted(ui, a.publisher);
+                ui.horizontal_wrapped(|ui| {
+                    if !st.installed && primary_button_enabled(ui, !locked && (editor || st.download.is_none()), &self.tf("asset.add", &[("name", a.name)])).clicked() {
+                        self.pk_asset_add(ui.ctx(), a);
+                    }
+                    ui.hyperlink_to(self.t("asset.storePage"), assetstore::store_url(a));
+                });
+            });
+        }
+        ui.add_space(4.0);
+        muted(ui, &self.t("asset.howDetected"));
+    }
+
+    /// Looks again at click time: the user may have bought or downloaded it since the screen was drawn.
+    fn pk_asset_add(&mut self, ctx: &egui::Context, a: &'static assetstore::Asset) {
+        let project = self.pk.pid.clone();
+        let name = self.pk_project().map(|p| p.row.name.clone()).unwrap_or_default();
+        match assetstore::cache_root().and_then(|r| assetstore::find(&r, a)) {
+            Some(d) => {
+                let message = self.tf("asset.confirm", &[("name", a.name), ("v", &d.version), ("project", &name)]);
+                let label = self.tf("asset.add", &[("name", a.name)]);
+                self.open_dialog(Dialog::Confirm { message, label, on_yes: Some(Box::new(move |app| app.asset_import_now(project, a, d.path))) });
+            }
+            None => {
+                ctx.open_url(egui::OpenUrl::new_tab(assetstore::store_url(a)));
+                self.open_dialog(Dialog::AssetMissing { project, id: a.id });
+            }
+        }
+    }
+
+    pub fn asset_import_now(&mut self, project: String, a: &'static assetstore::Asset, file: std::path::PathBuf) {
+        let st = self.st.clone();
+        self.run(async move { service::asset_import(&st, project, a, file).await }, |app, _task| {
+            let m = app.t("asset.started");
+            app.toast(ToastKind::Info, m);
+        });
     }
 
     /// (display name, url, is it already in this project's scopedRegistries, scopes of an app registry)

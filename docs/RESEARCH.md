@@ -78,3 +78,10 @@ Brief of 2026-12-09 asked for a VCC/ALCOM-grade UPM manager. ALCOM/vrc-get sourc
 - **Git packages**: Unity accepts `https://host/o/r.git?path=/sub#rev`; a repo is installable only if package.json exists at that path/rev. For GitHub we verify via `raw.githubusercontent.com/<o>/<r>/<rev|HEAD>/<path>/package.json` (real check against mob-sakai/ParticleEffectForUGUI = ok, torvalds/linux = 404 => refused). Other hosts cannot be verified without running git; the user must type the package name and the entry is flagged unverified.
 - **Do not write PackageCache or the lock**: reinstall is implemented as remove -> Unity resolve -> add -> Unity resolve, never by deleting `Library/PackageCache` entries.
 - **Somnium SDK required packages**: the official SDK template's `Packages/manifest.json` (SDK 3.2.1, Unity 6000.3.28f1) lists the direct dependencies in `pkgmgr::SDK_REQUIRED`; removing one asks for an explicit acknowledgement.
+
+## R11. Asset Store plug-ins: ownership and import (2026-12-10)
+- No official, documented way to list an account's purchased Asset Store packages from outside the Editor was found (web search 2026-12-10: https://discussions.unity.com/t/how-can-i-get-a-list-of-all-my-assets-from-the-asset-store/945088 and unofficial publisher-panel wrappers only). Reading it would also need the account token, which this app never handles.
+- Unity caches downloads in `%APPDATA%\Unity\Asset Store-5.x\<publisher>\<category>\` (https://docs.unity3d.com/2019.4/Documentation/Manual/AssetStorePackages.html; confirmed on this PC for Unity 6).
+- Own probe of the two cached files: the gzip header extra field is `A$` + length + JSON with `id`, `version`, `title`, `publisher`. Dynamic Bone = 16743 (1.3.4, only `Assets/DynamicBone`), Magica Cloth 2 = 242307 (2.18.5, only `Assets/MagicaCloth2`).
+- `https://assetstore.unity.com/packages/slug/<id>` redirects to the product page (built-in browser; curl gets 404).
+- Decision: "owned" = a download with that id exists. Otherwise open the store page and let the user pick a file by hand (covers a moved cache).

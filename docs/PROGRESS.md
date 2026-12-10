@@ -54,3 +54,6 @@ Later: the dialog asks whether to add prerequisite packages.
 
 ## 2026-12-10 Cleanup
 Removed from the repository: the Tauri prototype `app/` (kept locally), old screenshots, unused icons, `gen_i18n.py`, the unused manifest editing path and 23 unused strings. The debug and UI review notes (BUG_TRACKER, DEBUG_PLAN, DEBUG_REPORT, TEST_MATRIX, PERFORMANCE_REPORT, UI_REVIEW) are kept locally only.
+
+## 2026-12-10 Asset Store plug-ins
+Dynamic Bone and Magica Cloth 2 can be imported from the Add tab when Unity has downloaded them; otherwise the store page opens. New `hub/src/assetstore.rs`. Committed and installed on 2026-12-10.
