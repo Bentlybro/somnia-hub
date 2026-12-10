@@ -53,3 +53,4 @@ Native hub/ is the product. All 6 debug docs are current (DEBUG_REPORT is the su
 ## 2026-12-10 Asset Store plug-ins
 Done and tested (TEST_RESULTS, RESEARCH R11). Committed and installed; not pushed.
 Account check added (`hub/src/assetstore_probe.cs`); committed and installed, not pushed.
+Windowless check done; committed and installed, not pushed.

@@ -630,7 +630,7 @@ fn real_asset_store_import() {
     });
 }
 
-/// Needs Unity Hub running and signed in to an account that owns both plug-ins.
+/// Needs the Unity CLI signed in to an account that owns both plug-ins.
 #[test]
 #[ignore]
 fn real_asset_ownership() {

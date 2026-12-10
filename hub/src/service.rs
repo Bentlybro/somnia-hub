@@ -978,11 +978,13 @@ pub fn asset_states(s: &Arc<AppState>, id: &str) -> Result<Vec<AssetState>> {
         .collect())
 }
 
-/// Ask the Unity account which supported assets it has bought. A visible Editor is started on the app's own
-/// throwaway project, because only that signs in through Unity Hub (batch mode does not). It closes itself.
+/// Ask the Unity account which supported assets it has bought, without any window: Unity's CLI starts a batch-mode
+/// Editor on the app's own throwaway project and hands it the sign-in. The app never sees the token, and the
+/// Editor log (where Unity records its command line, token included) is discarded.
 pub async fn asset_owned(s: &Arc<AppState>, id: String) -> Result<Vec<(&'static str, bool)>> {
     let (row, p) = project_path(s, &id)?;
     let want = wanted_unity(&row, &p).ok_or_else(|| AppError::Other("no_unity_version".into()))?;
+    let cli = unity_cli(s)?;
     let editor = find_editor(s, &want).await.ok_or_else(|| AppError::NotFound(format!("editor {want}")))?;
     let dir = s.paths.data.join("asset-check");
     let _lock = project_lock("asset-check").await;
@@ -990,25 +992,39 @@ pub async fn asset_owned(s: &Arc<AppState>, id: String) -> Result<Vec<(&'static 
     crate::assetstore::write_probe_project(&dir, &want)?;
     let out = dir.join("result.txt");
     let _ = std::fs::remove_file(&out);
-    let log = s.paths.data.join("logs").join("asset-check.log");
-    std::fs::create_dir_all(s.paths.data.join("logs"))?;
     let wanted = crate::assetstore::SUPPORTED.iter().map(|a| format!("{}|{}", a.id, a.name)).collect::<Vec<_>>().join(";");
-    let mut child = crate::procutil::tokio_cmd(&editor.path)
-        .arg("-projectPath")
+    let sink = if cfg!(windows) { "NUL" } else { "/dev/null" };
+    // `open --batchmode` keeps the Editor's loop running, which the store request needs (`run` adds -quit)
+    let started = crate::procutil::tokio_cmd(&cli)
+        .arg("open")
         .arg(&dir)
-        .args(["-executeMethod", "SomniaOwnership.Run", "-logFile"])
-        .arg(&log)
+        .arg("--editor-path")
+        .arg(&editor.path)
+        .arg("--batchmode")
+        .arg(format!("--args=-nographics -executeMethod SomniaOwnership.Run -logFile {sink}"))
         .env("SOMNIA_ASSETS", wanted)
         .env("SOMNIA_OWNERSHIP_OUT", &out)
-        .spawn()?;
-    // the script gives up after two minutes; the rest is the first import of the empty project
-    if tokio::time::timeout(std::time::Duration::from_secs(6 * 60), child.wait()).await.is_err() {
-        let _ = child.kill().await;
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .status();
+    let status = tokio::time::timeout(std::time::Duration::from_secs(120), started).await.map_err(|_| AppError::Other("asset_check: the Unity CLI did not answer".into()))??;
+    if !status.success() {
+        return Err(AppError::Other(format!("asset_check: Unity CLI {status}")));
     }
-    let text = std::fs::read_to_string(&out).map_err(|_| AppError::Other(format!("asset_check: (log: {})", log.display())))?;
+    // the CLI returns at once; the script gives up after 90 s, the rest is the first import of the empty project
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(5 * 60);
+    while !out.is_file() {
+        if std::time::Instant::now() > end {
+            let _ = crate::procutil::tokio_cmd(&cli).arg("close").arg(&dir).output().await;
+            return Err(AppError::Other("asset_check: no answer".into()));
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    }
+    let text = std::fs::read_to_string(&out).map_err(|_| AppError::Other("asset_check: unreadable answer".into()))?;
     crate::assetstore::parse_ownership(&text).map_err(|e| match e.as_str() {
         "signed_out" => AppError::Other("asset_signed_out".into()),
-        _ => AppError::Other(format!("asset_check: {e} (log: {})", log.display())),
+        _ => AppError::Other(format!("asset_check: {e}")),
     })
 }
 
