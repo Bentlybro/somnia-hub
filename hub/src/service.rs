@@ -339,15 +339,16 @@ pub fn backup_project(s: &Arc<AppState>, id: String, reason: Option<String>) -> 
     let (dir, settings) = (backup_dir(s), s.settings.lock().unwrap().clone());
     let unity_version = projects::inspect(&p).unity_version;
     let name = row.name.clone();
+    let key = backup::project_key(&row.id);
     let reason = reason.unwrap_or_else(|| "manual".into());
     Ok(start_task(s, "backup", name.clone(), move |ctx| async move {
         let cancel = ctx.cancel.clone();
         let c2 = ctx.clone();
         tokio::task::spawn_blocking(move || -> Result<()> {
             let opts = backup::BackupOptions { exclude_library: settings.backup_exclude_library, include_git: false };
-            let args = backup::CreateArgs { project: &p, project_name: &name, dest_dir: &dir, opts, reason: &reason, unity_version, now: now() };
+            let args = backup::CreateArgs { project: &p, project_name: &name, project_key: &key, dest_dir: &dir, opts, reason: &reason, unity_version, now: now() };
             backup::create_backup(&args, &cancel, throttled(&c2, "backup", 100.0, 0.0))?;
-            backup::prune(&dir, &name, settings.backup_keep_count.max(1) as usize)?;
+            backup::prune(&dir, &key, settings.backup_keep_count.max(1) as usize)?;
             Ok(())
         })
         .await
@@ -620,11 +621,12 @@ pub async fn update_sdk(s: &Arc<AppState>, id: String) -> Result<String> {
         let release = sdk::release_from_zip(&zip)?;
         let unity_version = projects::inspect(&p).unity_version;
         let (c, cancel, pp, name, bd, st) = (ctx.clone(), ctx.cancel.clone(), p.clone(), row.name.clone(), bdir.clone(), settings.clone());
+        let key = backup::project_key(&row.id);
         tokio::task::spawn_blocking(move || -> Result<()> {
             let opts = backup::BackupOptions { exclude_library: st.backup_exclude_library, include_git: false };
-            let args = backup::CreateArgs { project: &pp, project_name: &name, dest_dir: &bd, opts, reason: "before-sdk-update", unity_version, now: now() };
+            let args = backup::CreateArgs { project: &pp, project_name: &name, project_key: &key, dest_dir: &bd, opts, reason: "before-sdk-update", unity_version, now: now() };
             backup::create_backup(&args, &cancel, throttled(&c, "backup", 30.0, 30.0))?;
-            backup::prune(&bd, &name, st.backup_keep_count.max(1) as usize)?;
+            backup::prune(&bd, &key, st.backup_keep_count.max(1) as usize)?;
             Ok(())
         })
         .await
