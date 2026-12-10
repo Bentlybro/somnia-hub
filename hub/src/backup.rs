@@ -243,13 +243,26 @@ pub fn verify_backup(zip_path: &Path, cancel: &CancellationToken) -> Result<Back
     Ok(m)
 }
 
+/// Extraction limits for restoring one of our own backups. The defaults are sized for downloaded archives
+/// (8 GB, 200k entries); a project can be larger, and a backup that was created must also restore.
+/// The caps grow with what the backup's manifest says it holds; the per-entry size and ratio checks stay.
+fn restore_limits(m: &BackupManifest) -> ExtractLimits {
+    let d = ExtractLimits::default();
+    ExtractLimits {
+        max_total_bytes: d.max_total_bytes.max(m.source_bytes.saturating_add(64 * 1024 * 1024)),
+        // directories are entries too; a project rarely has more folders than files
+        max_entries: d.max_entries.max((m.file_count as usize).saturating_mul(2).saturating_add(1024)),
+        ..d
+    }
+}
+
 /// Restore into `dest` (must not exist or be empty) via the safe extractor; the manifest is not written into the project.
 pub fn restore_backup(zip_path: &Path, dest: &Path, cancel: &CancellationToken, on_progress: impl FnMut(u64, u64)) -> Result<()> {
     if dest.exists() && std::fs::read_dir(dest).map(|mut d| d.next().is_some()).unwrap_or(true) {
         return Err(AppError::Conflict("destination_not_empty".into()));
     }
-    read_manifest(zip_path)?;
-    let r = security::safe_extract(zip_path, dest, false, &ExtractLimits::default(), cancel, on_progress);
+    let m = read_manifest(zip_path)?;
+    let r = security::safe_extract(zip_path, dest, false, &restore_limits(&m), cancel, on_progress);
     if r.is_err() {
         let _ = std::fs::remove_dir_all(dest);
     }
@@ -305,6 +318,22 @@ mod tests {
     }
     fn args<'a>(p: &'a Path, d: &'a Path) -> CreateArgs<'a> {
         CreateArgs { project: p, project_name: "My Proj", project_key: "abcd1234", dest_dir: d, opts: BackupOptions::default(), reason: "manual", unity_version: Some("6000.3.28f1".into()), now: 1_796_725_815 }
+    }
+
+    #[test]
+    fn restore_limits_grow_with_the_backup() {
+        let mut m = BackupManifest {
+            format: 1, project_name: "p".into(), source_path: "x".into(), created_at: 0, unity_version: None,
+            file_count: 10, source_bytes: 10, excluded: vec![], skipped_symlinks: 0, reason: "manual".into(),
+        };
+        let d = ExtractLimits::default();
+        let small = restore_limits(&m);
+        assert_eq!((small.max_total_bytes, small.max_entries), (d.max_total_bytes, d.max_entries));
+        m.source_bytes = 20 * 1024 * 1024 * 1024;
+        m.file_count = 350_000;
+        let big = restore_limits(&m);
+        assert!(big.max_total_bytes > m.source_bytes && big.max_entries > 350_000);
+        assert_eq!(big.max_ratio, d.max_ratio);
     }
 
     #[test]
