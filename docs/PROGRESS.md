@@ -47,3 +47,7 @@ Current phase: 0 (environment) -> 1 (research)
 - 2026-12-09 (later): final UI review done and acted on (UI_REVIEW.md): aligned edges, source pills, row menu, vector icons, Unity settings card, dead setting removed. 76 unit + 15 GUI + 7 robustness + 1 registries pass; clippy clean; installed exe = final build. Remaining: owner-only items in KNOWN_ISSUES.md. Do not publish.
 ## 2026-12-10 Install despite a Unity version difference
 Packages that need a newer Unity than the project's can be installed. The app warns before (review dialog, registry detail card) and after (toast, Downloads) and keeps the change even when scripts then fail to compile. See TEST_RESULTS.md.
+
+## 2026-12-10 VRChat-only dependency declarations
+Poiyomi failed to install: ThryEditor is declared only in `vpmDependencies`. It is now added as an ordinary UPM dependency, shown in the review dialog. See TEST_RESULTS.md.
+Later: the dialog asks whether to add prerequisite packages.

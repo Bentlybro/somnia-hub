@@ -215,9 +215,14 @@ impl App {
         let (st, id) = (self.st.clone(), self.pk.pid.clone());
         let can_resolve = self.pk_project().is_some_and(|p| p.editor_installed);
         self.run(async move { service::pk_plan(&st, id.clone(), ops).await.map(|(pk, plan)| (id, pk, plan)) }, move |a, (id, pk, plan)| {
-            let ops: Vec<Op> = plan_ops(&plan);
-            a.open_dialog(Dialog::PkPlan { id, ops, hash: pk.manifest_hash.clone(), plan, ack: false, resolve: can_resolve, can_resolve });
+            a.open_dialog(Dialog::PkPlan { id, hash: pk.manifest_hash.clone(), plan, prereqs: true, ack: false, resolve: can_resolve, can_resolve });
         });
+    }
+
+    /// The same confirmation for a project that is not on screen (tests, screenshots).
+    pub fn pk_review_in(&mut self, project: String, ops: Vec<(Op, Option<Target>)>) {
+        self.pk.pid = project;
+        self.pk_review(ops);
     }
 
     pub fn pk_apply_now(&mut self, id: String, ops: Vec<Op>, hash: String, resolve: bool) {
@@ -1419,10 +1424,6 @@ struct RowAct {
     pin: Option<(String, bool)>,
     reinstall: Option<String>,
     changelog: Option<String>,
-}
-
-fn plan_ops(plan: &pkgmgr::ChangePlan) -> Vec<Op> {
-    plan.ops.clone()
 }
 
 fn browse_match(f: BrowseFilter, p: &PackageInfo, pk: &ProjectPackages, pre: bool) -> bool {

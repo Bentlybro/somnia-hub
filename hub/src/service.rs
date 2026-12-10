@@ -782,6 +782,8 @@ pub async fn pk_plan(s: &Arc<AppState>, id: String, ops: Vec<(crate::pkgmgr::Op,
     let mut scoped = pk.scoped.clone();
     scoped.extend(ops.iter().filter_map(|(o, _)| if let Op::Registry(r) = o { Some(r.clone()) } else { None }));
     let mut full = vec![];
+    // (package that declares it, the registry that served that package, name, range)
+    let mut vpm: Vec<(String, String, String, String)> = vec![];
     for (op, given) in ops {
         let t = match (&op, given) {
             (_, Some(t)) => t,
@@ -790,7 +792,10 @@ pub async fn pk_plan(s: &Arc<AppState>, id: String, ops: Vec<(crate::pkgmgr::Op,
                 let auth = registry_auth(&url);
                 match tokio::time::timeout(std::time::Duration::from_secs(20), upm::lookup_detail(&client, &url, name, auth.as_deref())).await {
                     Ok(Ok(d)) => match d.versions.iter().find(|v| &v.version == version) {
-                        Some(v) => Target { unity: v.unity.clone(), deps: v.deps.clone(), verified: true, prerelease: crate::pkgmgr::is_prerelease(version), missing: false },
+                        Some(v) => {
+                            vpm.extend(v.vpm.iter().map(|(n, r)| (name.clone(), url.clone(), n.clone(), r.clone())));
+                            Target { unity: v.unity.clone(), deps: v.deps.clone(), verified: true, prerelease: crate::pkgmgr::is_prerelease(version), missing: false }
+                        }
                         None => Target { verified: true, missing: true, ..Default::default() },
                     },
                     Ok(Err(AppError::NotFound(_))) => Target { verified: true, missing: true, ..Default::default() },
@@ -801,8 +806,67 @@ pub async fn pk_plan(s: &Arc<AppState>, id: String, ops: Vec<(crate::pkgmgr::Op,
         };
         full.push((op, t));
     }
-    let plan = crate::pkgmgr::plan(&pk, unity.as_deref(), &full);
+    let asked = full.len();
+    let notes = add_vpm_dependencies(&client, &pk, &mut scoped, &mut full, vpm).await;
+    let mut plan = crate::pkgmgr::plan(&pk, unity.as_deref(), &full);
+    plan.prerequisites = plan.ops[asked..].to_vec();
+    for (parent, note) in notes {
+        if let Some(c) = plan.changes.iter_mut().find(|c| c.name == parent) {
+            c.notes.push(note);
+        }
+    }
     Ok((pk, plan))
+}
+
+/// Some packages made for VRChat name what they need only in `vpmDependencies`, which Unity ignores, so they
+/// install and then do not compile. Plan those as ordinary direct dependencies from a UPM registry; the confirmation
+/// dialog asks whether to add them. Returns the notes for the packages that declared them.
+async fn add_vpm_dependencies(client: &reqwest::Client, pk: &crate::pkgmgr::ProjectPackages, scoped: &mut Vec<upm::Scoped>, full: &mut Vec<(crate::pkgmgr::Op, crate::pkgmgr::Target)>, mut queue: Vec<(String, String, String, String)>) -> Vec<(String, crate::pkgmgr::Note)> {
+    use crate::pkgmgr::{Level, Note, Op, Target};
+    let mut notes = vec![];
+    let mut seen = std::collections::HashSet::new();
+    while let Some((parent, parent_url, name, range)) = queue.pop() {
+        if seen.len() >= 20 || !seen.insert(name.clone()) {
+            continue;
+        }
+        let note = |level, code| (parent.clone(), Note { level, code, args: vec![("dep", format!("{name} {range}"))] });
+        let planned = full.iter().find_map(|(o, _)| match o {
+            Op::Set { name: n, version } if *n == name => Some(version.clone()),
+            _ => None,
+        });
+        let present = planned.or_else(|| pk.rows.iter().find(|r| r.name == name).and_then(|r| r.resolved.clone().or_else(|| r.requested.clone())));
+        if let Some(have) = present {
+            if crate::pkgmgr::range_ok(&range, &have) == Some(false) {
+                notes.push(note(Level::Warn, "vpm_dep_missing"));
+            }
+            continue;
+        }
+        let url = match crate::pkgmgr::registry_for(&name, scoped) {
+            Some(r) => r.url.clone(),
+            None if name.starts_with("com.unity.") => upm::UNITY_REGISTRY.to_string(),
+            None => parent_url,
+        };
+        let auth = registry_auth(&url);
+        let found = match tokio::time::timeout(std::time::Duration::from_secs(20), upm::lookup_detail(client, &url, &name, auth.as_deref())).await {
+            Ok(Ok(d)) => d.versions.into_iter().find(|v| crate::pkgmgr::range_ok(&range, &v.version) == Some(true)),
+            _ => None,
+        };
+        let Some(v) = found else {
+            notes.push(note(Level::Warn, "vpm_dep_missing"));
+            continue;
+        };
+        if url != upm::UNITY_REGISTRY
+            && let Some(reg) = crate::pkgmgr::registry_op(&url, &name, scoped, None)
+        {
+            scoped.push(reg.clone());
+            full.push((Op::Registry(reg), Target { verified: true, ..Default::default() }));
+        }
+        notes.push(note(Level::Info, "vpm_dep"));
+        queue.extend(v.vpm.iter().map(|(n, r)| (name.clone(), url.clone(), n.clone(), r.clone())));
+        let target = Target { unity: v.unity, deps: v.deps, verified: true, prerelease: crate::pkgmgr::is_prerelease(&v.version), missing: false };
+        full.push((Op::Set { name, version: v.version }, target));
+    }
+    notes
 }
 
 /// Validate a Git URL / GitHub repo / local folder / .tgz and return what Unity would install.

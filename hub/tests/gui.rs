@@ -270,6 +270,7 @@ fn package_for_a_newer_unity_is_warned_about_and_can_still_be_added() {
     h.get_by_label("Add…").click();
     wait_for(&mut h, "Review changes");
     wait_for(&mut h, "Made for Unity 6000.9 or newer; this project uses 6000.3.28f1. It can still be installed, but may cause compile errors.");
+    settle(&mut h); // the dialog moves until its size is known; an earlier click misses
     if has(&h, "Let Unity resolve right after (recommended)") {
         h.get_by_label("Let Unity resolve right after (recommended)").click();
         settle(&mut h);
@@ -283,6 +284,43 @@ fn package_for_a_newer_unity_is_warned_about_and_can_still_be_added() {
     settle(&mut h);
     h.get_by_label("Apply").click();
     wait_until(&mut h, "manifest updated", move || std::fs::read_to_string(&manifest).unwrap_or_default().contains("com.example.newer"));
+}
+
+/// Real OpenUPM lookup (network): `cargo test --test gui prerequisite -- --ignored`
+#[test]
+#[ignore]
+fn prerequisite_packages_are_asked_about_and_can_be_left_out() {
+    use somnia_hub::pkgmgr::{self, Op};
+    let f = fixture(true);
+    let id = f.st.db.lock().unwrap().list_projects().unwrap()[0].id.clone();
+    let manifest = f._dir.path().join("ZetaProj/Packages/manifest.json");
+    for add in [false, true] {
+        std::fs::write(&manifest, "{\"dependencies\":{}}").unwrap();
+        let mut h = harness(&f);
+        wait_for(&mut h, "ZetaProj");
+        let reg = pkgmgr::registry_op("https://package.openupm.com", "com.poiyomi.toon", &[], None).unwrap();
+        let ops = vec![(Op::Registry(reg), None), (Op::Set { name: "com.poiyomi.toon".into(), version: "10.0.32".into() }, None)];
+        h.state_mut().as_mut().unwrap().pk_review_in(id.clone(), ops);
+        wait_for(&mut h, "This needs other packages as well: com.poiyomi.thryeditor");
+        settle(&mut h); // the dialog moves until its size is known; an earlier click misses
+        if has(&h, "Let Unity resolve right after (recommended)") {
+            h.get_by_label("Let Unity resolve right after (recommended)").click();
+            settle(&mut h);
+        }
+        if !add {
+            h.get_by_label("Add the required packages too (recommended)").click();
+            settle(&mut h);
+            assert!(has(&h, "Without them the project may not compile"));
+        }
+        h.get_by_label("Apply").click();
+        let before = f.st.tasks.snapshot().len();
+        let st = f.st.clone();
+        wait_until(&mut h, "apply finished", move || st.tasks.snapshot().len() > before && st.tasks.running_count() == 0);
+        let task = f.st.tasks.snapshot().pop().unwrap();
+        assert!(task.state == somnia_hub::tasks::TaskState::Done, "{:?}", task.error);
+        let text = std::fs::read_to_string(&manifest).unwrap();
+        assert_eq!(text.contains("com.poiyomi.thryeditor"), add, "{text}");
+    }
 }
 
 #[test]

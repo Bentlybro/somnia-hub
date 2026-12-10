@@ -285,6 +285,12 @@ pub struct VersionMeta {
     pub version: String,
     pub unity: Option<String>,
     pub deps: Vec<(String, String)>,
+    /// `vpmDependencies`: what VRChat's tool would install. Unity ignores it.
+    pub vpm: Vec<(String, String)>,
+}
+
+fn pairs(version: Option<&Value>, key: &str) -> Vec<(String, String)> {
+    version.and_then(|m| m.get(key)).and_then(Value::as_object).map(|o| o.iter().map(|(k, v)| (k.clone(), v.as_str().unwrap_or_default().to_string())).collect()).unwrap_or_default()
 }
 
 pub fn parse_detail(name: &str, v: &Value) -> Detail {
@@ -302,7 +308,8 @@ pub fn parse_detail(name: &str, v: &Value) -> Detail {
             VersionMeta {
                 version: ver.clone(),
                 unity: m.and_then(|m| m.get("unity")).and_then(Value::as_str).map(|u| match m.and_then(|m| m.get("unityRelease")).and_then(Value::as_str) { Some(r) => format!("{u}.{r}"), None => u.to_string() }),
-                deps: m.and_then(|m| m.get("dependencies")).and_then(Value::as_object).map(|o| o.iter().map(|(k, v)| (k.clone(), v.as_str().unwrap_or_default().to_string())).collect()).unwrap_or_default(),
+                deps: pairs(m, "dependencies"),
+                vpm: pairs(m, "vpmDependencies"),
             }
         })
         .collect();

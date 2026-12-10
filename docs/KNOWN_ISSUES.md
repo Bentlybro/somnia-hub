@@ -15,3 +15,4 @@
 - A package made for a newer Unity than the project's is installed on request, but it can leave the project with compile errors (Safe Mode on next open). Undo from History.
 - With matching versions, compile errors still roll a package change back, including errors the project already had before the change.
 - Adding from a scoped registry adds a scope for the chosen package only. Its dependencies that live in the same registry need their own scope (Registries tab), or Unity cannot resolve them and the change is rolled back.
+- `vpmDependencies` are read only when a package is added or updated from a registry (not from Git, a folder or .tgz), and only as exact, `>=`, `^`, `~` or `x` ranges. One that cannot be found is warned about, not added. An already installed one that is too old is not updated automatically.

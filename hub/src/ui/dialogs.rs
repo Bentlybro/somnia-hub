@@ -28,7 +28,7 @@ pub enum Dialog {
     Restore { b: BackupInfo, name: String, parent: String },
     Install { list: Shared<Vec<Available>>, pre: bool, ver: String, cs: String, plan: Shared<PlanState>, asked: (String, String), req: Arc<std::sync::atomic::AtomicU64> },
     History { id: String, items: Shared<Vec<Snapshot>> },
-    PkPlan { id: String, ops: Vec<crate::pkgmgr::Op>, hash: String, plan: crate::pkgmgr::ChangePlan, ack: bool, resolve: bool, can_resolve: bool },
+    PkPlan { id: String, hash: String, plan: crate::pkgmgr::ChangePlan, prereqs: bool, ack: bool, resolve: bool, can_resolve: bool },
 }
 
 #[derive(Clone)]
@@ -396,13 +396,27 @@ impl App {
                 }
                 !cancel
             }
-            Dialog::PkPlan { id, ops, hash, plan, ack, resolve, can_resolve } => {
+            Dialog::PkPlan { id, hash, plan, prereqs, ack, resolve, can_resolve } => {
                 use crate::pkgmgr::{ChangeKind, Level};
                 let pal = super::theme::palette(ui.ctx());
                 muted(ui, &self.t("pkg.planHint"));
                 ui.add_space(6.0);
+                let needed: Vec<String> = plan.prerequisites.iter().filter_map(|o| match o {
+                    crate::pkgmgr::Op::Set { name, version } => Some(format!("{name} {version}")),
+                    _ => None,
+                }).collect();
+                if !needed.is_empty() {
+                    card(ui, |ui| {
+                        ui.label(self.tf("pkg.prereqAsk", &[("list", &needed.join(", "))]));
+                        let l = self.t("pkg.prereqAdd");
+                        ui.checkbox(prereqs, l);
+                        if !*prereqs {
+                            ui.label(RichText::new(self.t("pkg.prereqSkip")).color(pal.warn).size(12.5));
+                        }
+                    });
+                }
                 egui::ScrollArea::vertical().max_height(360.0).auto_shrink([false, true]).show(ui, |ui| {
-                    for c in &plan.changes {
+                    for (c, _) in plan.selected(*prereqs) {
                         let (k, tone) = match c.kind {
                             ChangeKind::Add => ("pkg.kind.add", Tone::Ok),
                             ChangeKind::Update => ("pkg.kind.update", Tone::Accent),
@@ -442,10 +456,11 @@ impl App {
                     }
                 });
                 let blocked = plan.blocked();
+                let warned = plan.selected(*prereqs).any(|(c, _)| c.notes.iter().any(|n| n.level == Level::Warn));
                 if blocked {
                     ui.label(RichText::new(self.t("pkg.blocked")).color(pal.err));
                 }
-                if plan.warnings() > 0 {
+                if warned {
                     let l = self.t("pkg.ackWarn");
                     ui.checkbox(ack, l);
                 }
@@ -455,9 +470,10 @@ impl App {
                 } else {
                     muted(ui, &self.t("pkg.appliedPending"));
                 }
-                let (ok, cancel) = self.footer(ui, &self.t("pkg.applyBtn"), !blocked && (plan.warnings() == 0 || *ack));
+                let (ok, cancel) = self.footer(ui, &self.t("pkg.applyBtn"), !blocked && (!warned || *ack));
                 if ok {
-                    let (id, ops, hash, resolve) = (id.clone(), ops.clone(), hash.clone(), *resolve && *can_resolve);
+                    let ops = plan.selected(*prereqs).map(|(_, op)| op.clone()).collect();
+                    let (id, hash, resolve) = (id.clone(), hash.clone(), *resolve && *can_resolve);
                     self.pk_apply_now(id, ops, hash, resolve);
                     return false;
                 }

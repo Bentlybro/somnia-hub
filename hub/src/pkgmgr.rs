@@ -489,9 +489,15 @@ pub struct ChangePlan {
     pub changes: Vec<Change>,
     /// The operations this plan was made from, in order (what `apply` will run).
     pub ops: Vec<Op>,
+    /// The ops added for prerequisites the user did not pick; the user decides whether they are applied.
+    pub prerequisites: Vec<Op>,
 }
 
 impl ChangePlan {
+    /// The changes to show and apply, with or without the prerequisites. `changes[i]` comes from `ops[i]`.
+    pub fn selected(&self, with_prerequisites: bool) -> impl Iterator<Item = (&Change, &Op)> {
+        self.changes.iter().zip(&self.ops).filter(move |(_, op)| with_prerequisites || !self.prerequisites.contains(op))
+    }
     pub fn blocked(&self) -> bool {
         self.changes.iter().any(|c| c.notes.iter().any(|n| n.level == Level::Block))
     }
@@ -537,6 +543,36 @@ fn ver_cmp(a: &str, b: &str) -> std::cmp::Ordering {
 
 pub fn is_prerelease(v: &str) -> bool {
     v.contains('-')
+}
+
+/// Whether `version` satisfies a `vpmDependencies` range: an exact version, `>=`, `^`, `~`, `1.2.x` or `*`.
+/// `None` for any other form.
+pub fn range_ok(range: &str, version: &str) -> Option<bool> {
+    let range = range.trim();
+    if range.contains([' ', '|', '<', ',']) || range.is_empty() {
+        return None;
+    }
+    let (op, base) = [">=", "^", "~"].iter().find_map(|op| range.strip_prefix(op).map(|b| (*op, b))).unwrap_or(("", range));
+    let wild = |p: &str| matches!(p, "x" | "X" | "*");
+    let parts: Vec<&str> = version.split('-').next().unwrap_or("").split('.').collect();
+    if op.is_empty() && base.split('.').any(wild) {
+        return Some(!is_prerelease(version) && base.split('.').enumerate().all(|(i, p)| wild(p) || parts.get(i) == Some(&p)));
+    }
+    if !base.starts_with(|c: char| c.is_ascii_digit()) {
+        return None;
+    }
+    if op.is_empty() {
+        return Some(version == base);
+    }
+    let want: Vec<&str> = base.split('-').next().unwrap_or("").split('.').collect();
+    let same = |n: usize| (0..n).all(|i| parts.get(i) == want.get(i));
+    let within = match op {
+        "^" if want.first() == Some(&"0") => same(2),
+        "^" => same(1),
+        "~" => same(2),
+        _ => true,
+    };
+    Some(within && !ver_cmp(version, base).is_lt() && (!is_prerelease(version) || is_prerelease(base)))
 }
 
 fn is_registry_version(v: &str) -> bool {
@@ -925,6 +961,28 @@ mod tests {
         assert_eq!(v["scopedRegistries"].as_array().unwrap().len(), 1);
         assert_eq!(v["scopedRegistries"][0]["scopes"].as_array().unwrap().len(), 2);
         assert_eq!(v["scopedRegistries"][0]["extra"], 1);
+    }
+
+    #[test]
+    fn prerequisites_can_be_left_out() {
+        let d = proj(r#"{"dependencies":{}}"#, None);
+        let pkp = load(d.path()).unwrap();
+        let set = |n: &str| (Op::Set { name: n.into(), version: "1.0.0".into() }, Target { verified: true, ..Default::default() });
+        let mut pl = plan(&pkp, None, &[set("com.a.main"), set("com.a.needed")]);
+        pl.prerequisites = vec![pl.ops[1].clone()];
+        assert_eq!(pl.selected(true).count(), 2);
+        assert_eq!(pl.selected(false).map(|(c, _)| c.name.as_str()).collect::<Vec<_>>(), ["com.a.main"]);
+    }
+
+    #[test]
+    fn vpm_ranges() {
+        let ok = |r, v| range_ok(r, v) == Some(true);
+        assert!(ok(">=2.74.4", "2.74.4") && ok(">=2.74.4", "3.0.0") && !ok(">=2.74.4", "2.74.3") && !ok(">=2.74.4", "2.75.0-beta.1"));
+        assert!(ok("^1.2.0", "1.9.0") && !ok("^1.2.0", "2.0.0") && !ok("^0.2.0", "0.3.0"));
+        assert!(ok("~1.2.0", "1.2.9") && !ok("~1.2.0", "1.3.0"));
+        assert!(ok("1.2.3", "1.2.3") && !ok("1.2.3", "1.2.4") && ok("3.7.x", "3.7.1") && !ok("3.7.x", "3.8.0") && ok("*", "0.1.0"));
+        assert_eq!(range_ok(">=1.0.0 <2.0.0", "1.5.0"), None);
+        assert_eq!(range_ok("latest", "1.0.0"), None);
     }
 
     #[test]

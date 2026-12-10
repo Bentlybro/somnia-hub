@@ -67,6 +67,19 @@ impl App {
                     self.pk.tab = super::packages::Tab::Registries;
                 } else if let Some(p) = page_of(&name) {
                     self.go(p);
+                } else if name == "dlg-plan" {
+                    // a real plan (registry lookup included) for the test project in SOMNIA_SHOT_PROJECT; nothing is applied
+                    self.go(Page::Projects);
+                    if let Ok(p) = std::env::var("SOMNIA_SHOT_PROJECT") {
+                        let _ = crate::service::add_project(&self.st, p);
+                        let first = self.st.db.lock().unwrap().list_projects().ok().and_then(|l| l.into_iter().next());
+                        if let Some(r) = first {
+                            let url = "https://package.openupm.com";
+                            let reg = crate::pkgmgr::registry_op(url, "com.poiyomi.toon", &[], None).map(|s| (crate::pkgmgr::Op::Registry(s), None));
+                            let set = (crate::pkgmgr::Op::Set { name: "com.poiyomi.toon".into(), version: "10.0.32".into() }, None);
+                            self.pk_review_in(r.id, reg.into_iter().chain([set]).collect());
+                        }
+                    }
                 } else if let Some(d) = name.strip_prefix("dlg-") {
                     self.go(Page::Projects);
                     self.shot_dialog(d);

@@ -404,6 +404,38 @@ fn real_liltoon_from_openupm() {
     println!("{}", std::fs::read_to_string(p.join("Packages/manifest.json")).unwrap());
 }
 
+/// Poiyomi names ThryEditor only in `vpmDependencies`; without it Unity cannot compile the shader's editor scripts.
+#[test]
+#[ignore]
+fn real_poiyomi_brings_its_editor_package() {
+    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+    let work = env("SOMNIA_PKG_DIR");
+    let p = work.join("SvcPoi");
+    let _ = std::fs::remove_dir_all(&p);
+    make_project(&p, "6000.3.28f1");
+    let st = app_state(&work, &rt);
+    let r = service::add_project(&st, p.to_string_lossy().into()).unwrap();
+    rt.block_on(async {
+        let reg = "https://package.openupm.com";
+        let add = pkgmgr::registry_op(reg, "com.poiyomi.toon", &[], None).unwrap();
+        let (pk, plan) = service::pk_plan(&st, r.id.clone(), vec![
+            (Op::Registry(add), None),
+            (Op::Set { name: "com.poiyomi.toon".into(), version: "10.0.32".into() }, None),
+        ]).await.unwrap();
+        for ch in &plan.changes { println!("plan: {:?} {} {:?}->{:?} notes={:?}", ch.kind, ch.name, ch.from, ch.to, ch.notes.iter().map(|n| n.code).collect::<Vec<_>>()); }
+        assert!(plan.ops.iter().any(|o| matches!(o, Op::Set { name, .. } if name == "com.poiyomi.thryeditor")));
+        let id = service::pk_apply(&st, r.id.clone(), plan.ops.clone(), pk.manifest_hash, true).await.unwrap();
+        let (state, err) = wait_task(&st, &id).await;
+        println!("apply: {state:?} {err:?}");
+        assert_eq!((state, err), (TaskState::Done, None));
+        for name in ["com.poiyomi.toon", "com.poiyomi.thryeditor"] {
+            let row = service::pk_load(&st, r.id.clone()).unwrap().rows.into_iter().find(|x| x.name == name).unwrap();
+            assert_eq!(row.state, State::Resolved, "{name}");
+        }
+    });
+    println!("{}", std::fs::read_to_string(p.join("Packages/manifest.json")).unwrap());
+}
+
 fn local_pkg(root: &Path, name: &str, deps: &[(&str, &str)], unity: Option<&str>) -> String {
     let d = root.join(name);
     std::fs::create_dir_all(&d).unwrap();
