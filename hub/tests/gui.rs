@@ -549,3 +549,17 @@ fn asset_store_tab_shows_what_is_downloaded_and_sends_the_rest_to_the_store() {
     assert!(opened, "the store page is opened");
     wait_for(&mut h, "No downloaded copy found");
 }
+
+#[test]
+fn manage_project_never_claims_there_is_no_project_while_loading() {
+    let f = fixture(true);
+    let mut h = harness(&f);
+    wait_for(&mut h, "ZetaProj");
+    h.query_all(egui_kittest::kittest::by().label("Manage project")).next().unwrap().click();
+    for _ in 0..60 {
+        h.step();
+        assert!(!has(&h, "Add a Unity project first"), "shown although a project is registered");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    wait_for(&mut h, "Installed");
+}

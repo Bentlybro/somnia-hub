@@ -297,8 +297,14 @@ impl App {
             }
         });
         ui.add_space(8.0);
-        if self.pk.projects.is_empty() && self.projects.is_some() {
-            empty(ui, &self.t("pkg.noProjects"), None);
+        if self.pk.projects.is_empty() {
+            // this page's list fills in only after a reload, so ask the app's list whether there is anything at all
+            match &self.projects {
+                Some(all) if !all.iter().any(|p| p.inspect.is_unity_project && p.path_exists) => empty(ui, &self.t("pkg.noProjects"), None),
+                _ => {
+                    ui.spinner();
+                }
+            }
             return;
         }
         let Some(pk) = self.pk.pk.clone() else { return };
